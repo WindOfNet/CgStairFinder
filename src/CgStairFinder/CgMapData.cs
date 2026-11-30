@@ -79,20 +79,16 @@ namespace CgStairFinder
             {
                 return MapCellType.Unexplored;
             }
+            // 牆壁 (0xC1) 與其他不是「可通行」的旗標, 一律視為不可通行
+            if (high != FLAG_HIGH_WALKABLE)
+            {
+                return MapCellType.Wall;
+            }
             if (low == FLAG_LOW_TRANSITION)
             {
                 return MapCellType.Teleport;
             }
-            if (high == FLAG_HIGH_WALL)
-            {
-                return MapCellType.Wall;
-            }
-            if (high == FLAG_HIGH_WALKABLE)
-            {
-                return MapCellType.Walkable;
-            }
-            // 未知的旗標, 至少代表有地圖資料, 當作牆壁處理
-            return MapCellType.Wall;
+            return MapCellType.Walkable;
         }
     }
 }
