@@ -32,6 +32,47 @@ namespace CgStairFinder
         #endregion
 
         static readonly IDictionary<string, DetectLog> logs = new Dictionary<string, DetectLog>();
+        MiniMapForm miniMap;
+
+        private void CheckBox1_CheckedChanged(object sender, EventArgs e)
+        {
+            if (!checkBox1.Checked)
+            {
+                miniMap?.Hide();
+                return;
+            }
+
+            if (miniMap == null || miniMap.IsDisposed)
+            {
+                miniMap = new MiniMapForm { Owner = this };
+                miniMap.Location = new Point(Right, Top);
+                // 關閉小地圖視窗時只隱藏, 並取消勾選
+                miniMap.FormClosing += (s, args) =>
+                {
+                    if (args.CloseReason == CloseReason.UserClosing)
+                    {
+                        args.Cancel = true;
+                        checkBox1.Checked = false;
+                    }
+                };
+            }
+            miniMap.Show();
+        }
+
+        private void UpdateMiniMap(FileInfo mapFile, IList<CgStair> cgStairs, Point? player)
+        {
+            if (miniMap == null || !miniMap.Visible)
+            {
+                return;
+            }
+
+            try
+            {
+                miniMap.UpdateMap(mapFile, cgStairs, player);
+            }
+            catch (IOException) { /* 遊戲正在寫檔, 下次再讀 */ }
+            catch (InvalidDataException) { miniMap.ClearMap(); }
+        }
 
         private void Main_Load(object sender, EventArgs e)
         {
@@ -113,6 +154,7 @@ namespace CgStairFinder
             timer1.Stop();
             label2.ResetText();
             listBox1.Items.Clear();
+            miniMap?.ClearMap();
             button1.Text = "開始偵測";
             button2.Enabled = true;
             comboBox1.Enabled = true;
@@ -181,6 +223,25 @@ namespace CgStairFinder
                 listBox1.Items.Clear();
                 var cgStairs = new CgMapStairFinder(mapFile).GetStairs();
 
+                // 取當前座標
+                var east = default(int?);
+                var south = default(int?);
+                if (isSelectdWindow)
+                {
+                    var buffer = new byte[4];
+                    try
+                    {
+                        ReadProcessMemory(hProcess.Value, 0x95C88C, buffer, 4, 0);
+                        east = (int)(BitConverter.ToSingle(buffer, 0) / 64);
+                        ReadProcessMemory(hProcess.Value, 0x95C890, buffer, 4, 0);
+                        south = (int)BitConverter.ToSingle(buffer, 0) / 64;
+                    }
+                    catch { /* 吃掉 */ }
+                }
+
+                UpdateMiniMap(mapFile, cgStairs,
+                    east.HasValue && south.HasValue ? new Point(east.Value, south.Value) : (Point?)null);
+
                 if (cgStairs.Count == 0)
                 {
                     listBox1.Items.Add("沒有找到任何樓梯");
@@ -197,19 +258,6 @@ namespace CgStairFinder
                         listBox1.Items.Add($"東{c.East}, 南{c.South} -- {type}");
                         continue;
                     }
-
-                    // 取當前座標
-                    var east = default(int?);
-                    var south = default(int?);
-                    var buffer = new byte[4];
-                    try
-                    {
-                        ReadProcessMemory(hProcess.Value, 0x95C88C, buffer, 4, 0);
-                        east = (int)(BitConverter.ToSingle(buffer, 0) / 64);
-                        ReadProcessMemory(hProcess.Value, 0x95C890, buffer, 4, 0);
-                        south = (int)BitConverter.ToSingle(buffer, 0) / 64;
-                    }
-                    catch { /* 吃掉 */ }
 
                     var direction = string.Empty;
                     if (east.HasValue && south.HasValue)
