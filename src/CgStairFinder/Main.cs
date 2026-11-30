@@ -33,6 +33,7 @@ namespace CgStairFinder
 
         static readonly IDictionary<string, DetectLog> logs = new Dictionary<string, DetectLog>();
         MiniMapForm miniMap;
+        readonly MapFileLocator mapFileLocator = new MapFileLocator();
 
         private void CheckBox1_CheckedChanged(object sender, EventArgs e)
         {
@@ -191,11 +192,10 @@ namespace CgStairFinder
                     mapName = Encoding.Default.GetString(readMapNameBuffer.TakeWhile(x => x != 0).ToArray());
 
                     // 取當前地圖檔名
-                    var readMapFileBuffer = new byte[32];
-                    ReadProcessMemory(hProcess.Value, 0x18CCC8, readMapFileBuffer, readMapFileBuffer.Length, 0);
-                    var path = Encoding.Default.GetString(readMapFileBuffer.TakeWhile(x => x != 0).ToArray());
-                    mapFile = new FileInfo(Path.Combine(Settings.Default.cgDir, path));
-                    if (!mapFile.Exists)
+                    // 字串在遊戲堆疊上, 位址不固定, 改用掃描方式尋找
+                    var path = mapFileLocator.GetMapFilePath(p.Id, new IntPtr(hProcess.Value));
+                    mapFile = path == null ? null : new FileInfo(Path.Combine(Settings.Default.cgDir, path));
+                    if (mapFile == null || !mapFile.Exists)
                     {
                         throw new Exception("無法讀取地圖檔");
                     }
