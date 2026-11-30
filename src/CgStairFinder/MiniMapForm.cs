@@ -11,7 +11,7 @@ namespace CgStairFinder
 {
     /// <summary>
     /// 簡易小地圖 (仿遊戲內 45 度菱形視角)
-    /// 黑色=未探索 白色=已探索 深灰=牆壁 紅色=上樓 綠色=下樓 黃色=傳送
+    /// 黑色=未探索 白色=已探索 深灰=牆壁 紅色=上樓 綠色=下樓 洋紅=傳送
     /// </summary>
     public class MiniMapForm : Form
     {
@@ -20,7 +20,7 @@ namespace CgStairFinder
         static readonly Color WallColor = Color.FromArgb(80, 80, 80);
         static readonly Color UpColor = Color.Red;
         static readonly Color DownColor = Color.LimeGreen;
-        static readonly Color TeleportColor = Color.Yellow;
+        static readonly Color TeleportColor = Color.Magenta;
         static readonly Color PlayerColor = Color.DeepSkyBlue;
 
         const int MARGIN = 24;
@@ -29,6 +29,7 @@ namespace CgStairFinder
         int mapWidth, mapHeight;
         string mapKey; // 檔案路徑 + 修改時間, 用來判斷是否需要重新讀檔
         IList<CgStair> stairs = new List<CgStair>();
+        IList<Point> teleports = new List<Point>();
         Point? player;
 
         public MiniMapForm()
@@ -62,7 +63,7 @@ namespace CgStairFinder
             {
                 var data = CgMapData.Load(mapFile);
                 mapBitmap?.Dispose();
-                mapBitmap = BuildBitmap(data);
+                mapBitmap = BuildBitmap(data, out teleports);
                 mapWidth = data.Width;
                 mapHeight = data.Height;
                 mapKey = key;
@@ -80,6 +81,7 @@ namespace CgStairFinder
             mapBitmap = null;
             mapKey = null;
             stairs = new List<CgStair>();
+            teleports = new List<Point>();
             player = null;
             Text = "小地圖";
             Invalidate();
@@ -88,8 +90,9 @@ namespace CgStairFinder
         /// <summary>
         /// 每一格畫成 1 個像素, 繪製時再用矩陣轉成菱形
         /// </summary>
-        static Bitmap BuildBitmap(CgMapData data)
+        static Bitmap BuildBitmap(CgMapData data, out IList<Point> teleportCells)
         {
+            teleportCells = new List<Point>();
             var pixels = new int[data.Width * data.Height];
             for (var s = 0; s < data.Height; s++)
             {
@@ -100,7 +103,10 @@ namespace CgStairFinder
                     {
                         case MapCellType.Walkable: color = WalkableColor; break;
                         case MapCellType.Wall: color = WallColor; break;
-                        case MapCellType.Teleport: color = TeleportColor; break;
+                        case MapCellType.Teleport:
+                            color = TeleportColor;
+                            teleportCells.Add(new Point(e, s));
+                            break;
                         default: color = UnexploredColor; break;
                     }
                     pixels[e + s * data.Width] = color.ToArgb();
@@ -173,6 +179,12 @@ namespace CgStairFinder
                 var cellHalfWidth = transform.Elements[0];
                 var size = Math.Max(cellHalfWidth, 4f);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+
+                // 傳送點在點陣圖上只有 1 格, 縮小後幾乎看不到, 另外畫醒目標記
+                foreach (var t in teleports)
+                {
+                    DrawDiamond(g, CellCenter(transform, t.X, t.Y), size, TeleportColor);
+                }
 
                 foreach (var stair in stairs)
                 {
