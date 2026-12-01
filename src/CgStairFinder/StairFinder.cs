@@ -1,7 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.IO;
+using System.Linq;
+using System.Reflection;
 
 namespace CgStairFinder
 {
@@ -22,26 +23,23 @@ namespace CgStairFinder
         public int East { get; set; } // 座標 東
         public int South { get; set; } // 座標 南
         public StairType Type { get; set; }
-        public static string Translate(StairType stairType)
-        {
-            var prop = typeof(StairType).GetField(Enum.GetName(typeof(StairType), stairType));
-            var attr = (DescriptionAttribute)prop.GetCustomAttributes(typeof(DescriptionAttribute), false)[0];
-            return attr.Description;
-        }
+
+        // 顯示文字取自 StairType 的 [Description], 只用反射讀一次
+        static readonly IDictionary<StairType, string> displayTexts =
+            Enum.GetValues(typeof(StairType)).Cast<StairType>().ToDictionary(
+                t => t,
+                t => typeof(StairType).GetField(t.ToString()).GetCustomAttribute<DescriptionAttribute>().Description);
+
+        public static string Translate(StairType stairType) => displayTexts[stairType];
     }
 
-    public class CgMapStairFinder
+    /// <summary>
+    /// 從地圖資料中找出迷宮樓梯
+    /// </summary>
+    public static class CgMapStairFinder
     {
-        private readonly MemoryStream ms;
-
-        public CgMapStairFinder(FileInfo file)
-        {
-            using (var stream = file.OpenRead())
-            {
-                ms = new MemoryStream();
-                stream.CopyTo(ms);
-            }
-        }
+        // 旗標層的值: 49154 怪物? / 49155 迷宮樓梯 / 49162 可過地圖 / 49163 法蘭城租屋
+        const ushort FLAG_STAIR = 49155; // 0xC003
 
         static StairType GetStType(ushort gnum)
         {
@@ -143,50 +141,20 @@ namespace CgStairFinder
             }
         }
 
-        public IList<CgStair> GetStairs()
+        public static IList<CgStair> GetStairs(CgMapData data)
         {
             var result = new List<CgStair>();
-
-            // http://cgsword.com/filesystem_graphicmap.htm#mapdat 地圖檔解析
-            int width, height, sectionOffset;
-            using (ms)
-            using (var br = new BinaryReader(ms))
+            for (var south = 0; south < data.Height; south++)
             {
-                // 檔頭的頭3字節為固定字符MAP，隨後9字節均為0/空白
-                // start: 12
-                ms.Seek(12, SeekOrigin.Begin);
-                // 2個DWORD(4字節)的數據，第1個表示地圖長度-東(W)，第2個表示地圖長度-南(H)
-                width = br.ReadInt32();
-                height = br.ReadInt32();
-                // 每個數據塊的 section
-                sectionOffset = width * height * 2;
-
-                for (var i = 0; i < height; i++)
+                for (var east = 0; east < data.Width; east++)
                 {
-                    for (var j = 0; j < width; j++)
+                    if (data.GetFlag(east, south) == FLAG_STAIR)
                     {
-                        // 移到場景轉換數據塊
-                        ms.Seek(20 + (j + i * width) * 2, SeekOrigin.Begin);
-                        ms.Seek(sectionOffset * 2, SeekOrigin.Current);
-
-                        /*
-                         * 49154 怪物?
-                         * 49155 迷宮樓梯
-                         * 49162 可過地圖
-                         * 49163 法蘭城租屋
-                         */
-                        var target = br.ReadUInt16();
-                        if (target == 49155)
-                        {
-                            // 回物件數據塊取樓梯編號
-                            ms.Seek(-sectionOffset - 2, SeekOrigin.Current);
-                            var gnum = br.ReadUInt16();
-                            result.Add(new CgStair { East = j, South = i, Type = GetStType(gnum) });
-                        }
+                        // 樓梯是上樓還是下樓, 要看同一格物件層的圖片編號
+                        result.Add(new CgStair { East = east, South = south, Type = GetStType(data.GetObject(east, south)) });
                     }
                 }
             }
-
             return result;
         }
     }

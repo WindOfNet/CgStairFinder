@@ -73,11 +73,15 @@ namespace CgStairFinder
             return layer;
         }
 
-        public ushort GetFlag(int east, int south) => Flags[east + south * Width];
+        int IndexOf(int east, int south) => east + south * Width;
+
+        public ushort GetFlag(int east, int south) => Flags[IndexOf(east, south)];
+
+        public ushort GetObject(int east, int south) => Objects[IndexOf(east, south)];
 
         public MapCellType GetCellType(int east, int south)
         {
-            var index = east + south * Width;
+            var index = IndexOf(east, south);
             var flag = Flags[index];
             var ground = Ground[index];
             var obj = Objects[index];

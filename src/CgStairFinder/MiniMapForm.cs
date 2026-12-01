@@ -30,7 +30,6 @@ namespace CgStairFinder
 
         Bitmap mapBitmap;
         int mapWidth, mapHeight;
-        string mapKey; // 檔案路徑 + 修改時間, 用來判斷是否需要重新讀檔
         string mapPath; // 換到不同地圖時才重設縮放 (探索時遊戲會一直重寫同一個檔案)
         IList<CgStair> stairs = new List<CgStair>();
         IList<Point> teleports = new List<Point>();
@@ -70,27 +69,21 @@ namespace CgStairFinder
         }
 
         /// <summary>
-        /// 更新小地圖資料; 地圖檔沒有變動時只更新樓梯與人物位置
+        /// 更新小地圖; 地圖資料由呼叫端讀好傳入 (同一份資料也用來找樓梯, 每次只讀一次檔)
         /// </summary>
-        public void UpdateMap(FileInfo mapFile, IList<CgStair> cgStairs, Point? playerPosition)
+        public void UpdateMap(FileInfo mapFile, CgMapData data, IList<CgStair> cgStairs, Point? playerPosition)
         {
-            mapFile.Refresh();
-            var key = $"{mapFile.FullName}|{mapFile.LastWriteTimeUtc.Ticks}|{mapFile.Length}";
-            if (key != mapKey)
-            {
-                var data = CgMapData.Load(mapFile);
-                mapBitmap?.Dispose();
-                mapBitmap = BuildBitmap(data, out teleports);
-                mapWidth = data.Width;
-                mapHeight = data.Height;
-                mapKey = key;
-                Text = $"小地圖 - {mapFile.Name}";
+            // 地圖點陣圖每格只有 1 像素, 每次重建的成本很低, 不另外判斷檔案是否變動
+            mapBitmap?.Dispose();
+            mapBitmap = BuildBitmap(data, out teleports);
+            mapWidth = data.Width;
+            mapHeight = data.Height;
+            Text = $"小地圖 - {mapFile.Name}";
 
-                if (mapFile.FullName != mapPath)
-                {
-                    mapPath = mapFile.FullName;
-                    ResetZoom();
-                }
+            if (mapFile.FullName != mapPath)
+            {
+                mapPath = mapFile.FullName;
+                ResetZoom();
             }
 
             stairs = cgStairs ?? new List<CgStair>();
@@ -102,7 +95,6 @@ namespace CgStairFinder
         {
             mapBitmap?.Dispose();
             mapBitmap = null;
-            mapKey = null;
             mapPath = null;
             stairs = new List<CgStair>();
             teleports = new List<Point>();
