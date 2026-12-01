@@ -12,6 +12,7 @@ namespace CgStairFinder
     /// <summary>
     /// 簡易小地圖 (仿遊戲內 45 度菱形視角)
     /// 黑色=未探索 白色=已探索 深灰=牆壁 紅色=上樓 綠色=下樓 洋紅=傳送
+    /// 滑鼠滾輪以游標為中心縮放, 放大後可用左鍵拖曳平移
     /// </summary>
     public class MiniMapForm : Form
     {
@@ -24,13 +25,22 @@ namespace CgStairFinder
         static readonly Color PlayerColor = Color.DeepSkyBlue;
 
         const int MARGIN = 24;
+        const float MAX_ZOOM = 16f;
+        const float ZOOM_STEP = 1.25f; // 滾輪每一格的縮放倍率
 
         Bitmap mapBitmap;
         int mapWidth, mapHeight;
         string mapKey; // 檔案路徑 + 修改時間, 用來判斷是否需要重新讀檔
+        string mapPath; // 換到不同地圖時才重設縮放 (探索時遊戲會一直重寫同一個檔案)
         IList<CgStair> stairs = new List<CgStair>();
         IList<Point> teleports = new List<Point>();
         Point? player;
+
+        // 縮放: 畫面座標 = 完整顯示整張地圖時的座標 * zoom + pan
+        float zoom = 1f;
+        PointF pan;
+        Point? dragStart;
+        PointF dragStartPan;
 
         public MiniMapForm()
         {
@@ -48,8 +58,15 @@ namespace CgStairFinder
 
             var topMostItem = new ToolStripMenuItem("最上層顯示") { CheckOnClick = true };
             topMostItem.CheckedChanged += (s, e) => TopMost = topMostItem.Checked;
+            var resetZoomItem = new ToolStripMenuItem("重設縮放");
+            resetZoomItem.Click += (s, e) =>
+            {
+                ResetZoom();
+                Invalidate();
+            };
             ContextMenuStrip = new ContextMenuStrip();
             ContextMenuStrip.Items.Add(topMostItem);
+            ContextMenuStrip.Items.Add(resetZoomItem);
         }
 
         /// <summary>
@@ -68,6 +85,12 @@ namespace CgStairFinder
                 mapHeight = data.Height;
                 mapKey = key;
                 Text = $"小地圖 - {mapFile.Name}";
+
+                if (mapFile.FullName != mapPath)
+                {
+                    mapPath = mapFile.FullName;
+                    ResetZoom();
+                }
             }
 
             stairs = cgStairs ?? new List<CgStair>();
@@ -80,12 +103,112 @@ namespace CgStairFinder
             mapBitmap?.Dispose();
             mapBitmap = null;
             mapKey = null;
+            mapPath = null;
             stairs = new List<CgStair>();
             teleports = new List<Point>();
             player = null;
             Text = "小地圖";
+            ResetZoom();
             Invalidate();
         }
+
+        #region 縮放 / 平移
+
+        void ResetZoom()
+        {
+            zoom = 1f;
+            pan = PointF.Empty;
+            dragStart = null;
+            Cursor = Cursors.Default;
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (mapBitmap == null)
+            {
+                return;
+            }
+
+            var newZoom = zoom * (float)Math.Pow(ZOOM_STEP, e.Delta / 120f);
+            newZoom = Math.Max(1f, Math.Min(newZoom, MAX_ZOOM));
+            if (newZoom == zoom)
+            {
+                return;
+            }
+
+            // 以游標為中心縮放: 游標下的地圖位置保持不動
+            pan = new PointF(
+                e.X - (e.X - pan.X) * newZoom / zoom,
+                e.Y - (e.Y - pan.Y) * newZoom / zoom);
+            zoom = newZoom;
+            ClampPan();
+            Cursor = zoom > 1f ? Cursors.SizeAll : Cursors.Default;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && zoom > 1f)
+            {
+                dragStart = e.Location;
+                dragStartPan = pan;
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (dragStart.HasValue)
+            {
+                pan = new PointF(dragStartPan.X + e.X - dragStart.Value.X, dragStartPan.Y + e.Y - dragStart.Value.Y);
+                ClampPan();
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                dragStart = null;
+            }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ClampPan();
+        }
+
+        /// <summary>
+        /// 限制平移範圍: 視窗中心一定要落在地圖範圍內, 避免把地圖拖出畫面
+        /// </summary>
+        void ClampPan()
+        {
+            if (mapBitmap == null || zoom <= 1f)
+            {
+                pan = PointF.Empty;
+                return;
+            }
+
+            // 把視窗中心換算成地圖座標, 限制在地圖範圍內, 再換算回畫面調整平移量
+            var center = new PointF(ClientSize.Width / 2f, ClientSize.Height / 2f);
+            using (var transform = GetTransform())
+            using (var inverse = transform.Clone())
+            {
+                inverse.Invert();
+                var points = new[] { center };
+                inverse.TransformPoints(points);
+                points[0] = new PointF(Math.Max(0, Math.Min(points[0].X, mapWidth)), Math.Max(0, Math.Min(points[0].Y, mapHeight)));
+                transform.TransformPoints(points);
+                pan = new PointF(pan.X + center.X - points[0].X, pan.Y + center.Y - points[0].Y);
+            }
+        }
+
+        #endregion
 
         /// <summary>
         /// 每一格畫成 1 個像素, 繪製時再用矩陣轉成菱形
@@ -133,6 +256,7 @@ namespace CgStairFinder
         /// 地圖座標 (東, 南) 轉成畫面座標的矩陣.
         /// 北在左上, 東在右上, 南在右下, 西在左下 (同遊戲內小地圖)
         /// x = (東 + 南) * cw, y = (南 - 東) * ch
+        /// 再套用縮放: * zoom + pan
         /// </summary>
         Matrix GetTransform()
         {
@@ -142,22 +266,51 @@ namespace CgStairFinder
             var ch = cw / 2;
             var ox = area.X + (area.Width - diagonal * cw) / 2;
             var oy = area.Y + (area.Height - diagonal * ch) / 2 + mapWidth * ch;
-            return new Matrix(cw, -ch, cw, ch, ox, oy);
+            return new Matrix(cw * zoom, -ch * zoom, cw * zoom, ch * zoom, ox * zoom + pan.X, oy * zoom + pan.Y);
+        }
+
+        PointF[] GetMapCorners()
+        {
+            return new[] { new PointF(0, 0), new PointF(mapWidth, 0), new PointF(mapWidth, mapHeight), new PointF(0, mapHeight) };
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
             var g = e.Graphics;
-            DrawCompass(g);
 
             if (mapBitmap == null)
             {
+                DrawCompass(g);
                 TextRenderer.DrawText(g, "等待偵測...", Font, ClientRectangle, Color.Gray,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 return;
             }
 
+            DrawMap(g);
+            // 放大後地圖會蓋到角落, 方位與倍率最後畫
+            DrawCompass(g);
+            if (zoom > 1f)
+            {
+                var text = $"{zoom * 100:0}%";
+                var size = TextRenderer.MeasureText(g, text, Font, Size.Empty, TextFormatFlags.NoPadding);
+                DrawLabel(g, text, new Point((ClientSize.Width - size.Width) / 2, 4), Color.Silver);
+            }
+        }
+
+        /// <summary>
+        /// 文字加上黑底, 放大後疊在白色地圖上才看得清楚
+        /// </summary>
+        void DrawLabel(Graphics g, string text, Point location, Color color)
+        {
+            const TextFormatFlags flags = TextFormatFlags.NoPadding;
+            var size = TextRenderer.MeasureText(g, text, Font, Size.Empty, flags);
+            g.FillRectangle(Brushes.Black, location.X - 2, location.Y - 1, size.Width + 4, size.Height + 2);
+            TextRenderer.DrawText(g, text, Font, location, color, flags);
+        }
+
+        void DrawMap(Graphics g)
+        {
             using (var transform = GetTransform())
             {
                 var state = g.Save();
@@ -168,7 +321,7 @@ namespace CgStairFinder
                 g.Restore(state);
 
                 // 地圖外框, 讓未探索 (黑色) 的範圍也看得出來
-                var corners = new[] { new PointF(0, 0), new PointF(mapWidth, 0), new PointF(mapWidth, mapHeight), new PointF(0, mapHeight) };
+                var corners = GetMapCorners();
                 transform.TransformPoints(corners);
                 using (var borderPen = new Pen(Color.FromArgb(60, 60, 60)))
                 {
@@ -233,13 +386,12 @@ namespace CgStairFinder
 
         void DrawCompass(Graphics g)
         {
-            const TextFormatFlags flags = TextFormatFlags.NoPadding;
             var w = ClientSize.Width;
             var h = ClientSize.Height;
-            TextRenderer.DrawText(g, "北", Font, new Point(4, 4), ForeColor, flags);
-            TextRenderer.DrawText(g, "東", Font, new Point(w - 18, 4), ForeColor, flags);
-            TextRenderer.DrawText(g, "西", Font, new Point(4, h - 20), ForeColor, flags);
-            TextRenderer.DrawText(g, "南", Font, new Point(w - 18, h - 20), ForeColor, flags);
+            DrawLabel(g, "北", new Point(4, 4), ForeColor);
+            DrawLabel(g, "東", new Point(w - 18, 4), ForeColor);
+            DrawLabel(g, "西", new Point(4, h - 20), ForeColor);
+            DrawLabel(g, "南", new Point(w - 18, h - 20), ForeColor);
         }
 
         protected override void Dispose(bool disposing)
