@@ -1,42 +1,22 @@
 using System;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
 namespace CgStairFinder
 {
     /// <summary>
-    /// 從遊戲行程記憶體找出當前地圖檔路徑 (e.g. map\0\1500.dat)
-    /// 該字串位於主執行緒堆疊上, 位址會隨系統/啟動環境變動, 因此用掃描的方式尋找, 找到後快取位址
+    /// 從遊戲行程記憶體找出當前地圖檔路徑 (e.g. map\0\1500.dat, map\1\3\2855.dat)
+    ///
+    /// 1. 優先讀取 <see cref="CgMemoryLayout"/> 以特徵碼找到的全域變數, 依遊戲的規則組出路徑
+    /// 2. 特徵碼找不到時 (例如客戶端版本不同), 改為掃描堆疊/堆積中的路徑字串, 找到後依 process id 快取位址.
+    ///    這個方式抓的是第一個符合的字串, 記憶體中若殘留舊地圖的路徑可能會抓錯, 只當作備案
     /// </summary>
     internal class MapFileLocator
     {
-        #region dll import
-        [StructLayout(LayoutKind.Sequential)]
-        private struct MEMORY_BASIC_INFORMATION
-        {
-            public IntPtr BaseAddress;
-            public IntPtr AllocationBase;
-            public uint AllocationProtect;
-            public IntPtr RegionSize;
-            public uint State;
-            public uint Protect;
-            public uint Type;
-        }
-
-        [DllImport("kernel32.dll")]
-        private static extern IntPtr VirtualQueryEx(IntPtr hProcess, IntPtr lpAddress, out MEMORY_BASIC_INFORMATION lpBuffer, IntPtr dwLength);
-        [DllImport("kernel32.dll")]
-        private static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, IntPtr nSize, out IntPtr lpNumberOfBytesRead);
-        #endregion
-
-        const uint MEM_COMMIT = 0x1000;
-        const uint MEM_PRIVATE = 0x20000;
-        const uint PAGE_READWRITE = 0x04;
         const long SCAN_LIMIT = 0x80000000L; // 遊戲是 32 位元行程
         const int MAX_PATH_LENGTH = 32;
 
-        static readonly Regex mapFilePattern = new Regex(@"^map\\(\d+\\)?\d+\.dat$", RegexOptions.IgnoreCase);
+        static readonly Regex mapFilePattern = new Regex(@"^map\\(\d+\\)*\d+\.dat$", RegexOptions.IgnoreCase);
         static readonly byte[] prefix = Encoding.ASCII.GetBytes(@"map\");
 
         int? cachedProcessId;
@@ -45,8 +25,13 @@ namespace CgStairFinder
         /// <summary>
         /// 取得當前地圖檔相對路徑, 找不到時回傳 null
         /// </summary>
-        public string GetMapFilePath(int processId, IntPtr hProcess)
+        public string GetMapFilePath(int processId, IntPtr hProcess, CgMemoryLayout layout)
         {
+            if (layout.HasMapFileAddresses)
+            {
+                return BuildPathFromGlobals(hProcess, layout);
+            }
+
             if (cachedProcessId == processId)
             {
                 var path = ReadPathAt(hProcess, cachedAddress);
@@ -68,10 +53,30 @@ namespace CgStairFinder
             return ReadPathAt(hProcess, cachedAddress);
         }
 
+        /// <summary>
+        /// 依遊戲組路徑的規則 (sprintf "%s\%d\%d.dat" / "%s\%d\%d\%d.dat") 組出地圖檔路徑
+        /// </summary>
+        private static string BuildPathFromGlobals(IntPtr hProcess, CgMemoryLayout layout)
+        {
+            var floor = ProcessMemory.ReadInt32(hProcess, layout.MapFloorAddress.Value);
+            var sub = ProcessMemory.ReadInt32(hProcess, layout.MapSubAddress.Value);
+            var id = ProcessMemory.ReadInt32(hProcess, layout.MapIdAddress.Value);
+
+            // 還沒進入任何地圖 (e.g. 登入畫面) 時編號為 0
+            if (!floor.HasValue || !sub.HasValue || !id.HasValue || floor < 0 || sub < 0 || id <= 0)
+            {
+                return null;
+            }
+
+            return floor == 0
+                ? $@"map\0\{id}.dat"
+                : $@"map\{floor}\{sub}\{id}.dat";
+        }
+
         private static string ReadPathAt(IntPtr hProcess, long address)
         {
-            var buffer = new byte[MAX_PATH_LENGTH];
-            if (!ReadProcessMemory(hProcess, new IntPtr(address), buffer, new IntPtr(buffer.Length), out _))
+            var buffer = ProcessMemory.ReadBytes(hProcess, address, MAX_PATH_LENGTH);
+            if (buffer == null)
             {
                 return null;
             }
@@ -91,28 +96,16 @@ namespace CgStairFinder
         /// </summary>
         private static long? Scan(IntPtr hProcess)
         {
-            long address = 0;
-            var mbiSize = new IntPtr(Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION)));
-
-            while (address < SCAN_LIMIT &&
-                   VirtualQueryEx(hProcess, new IntPtr(address), out var mbi, mbiSize) != IntPtr.Zero)
+            foreach (var mbi in ProcessMemory.EnumRegions(hProcess, 0, SCAN_LIMIT))
             {
-                var regionSize = mbi.RegionSize.ToInt64();
-                if (regionSize <= 0)
+                if (mbi.State == ProcessMemory.MEM_COMMIT && mbi.Type == ProcessMemory.MEM_PRIVATE && mbi.Protect == ProcessMemory.PAGE_READWRITE)
                 {
-                    break;
-                }
-
-                if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE && mbi.Protect == PAGE_READWRITE)
-                {
-                    var found = ScanRegion(hProcess, address, regionSize);
+                    var found = ScanRegion(hProcess, mbi.BaseAddress.ToInt64(), mbi.RegionSize.ToInt64());
                     if (found.HasValue)
                     {
                         return found;
                     }
                 }
-
-                address += regionSize;
             }
 
             return null;
@@ -126,12 +119,12 @@ namespace CgStairFinder
             for (long offset = 0; offset < regionSize; offset += chunkSize)
             {
                 var size = (int)Math.Min(chunkSize + MAX_PATH_LENGTH, regionSize - offset);
-                if (!ReadProcessMemory(hProcess, new IntPtr(regionStart + offset), buffer, new IntPtr(size), out var read))
+                var count = ProcessMemory.Read(hProcess, regionStart + offset, buffer, 0, size);
+                if (count == 0)
                 {
                     continue;
                 }
 
-                var count = (int)read.ToInt64();
                 for (var i = 0; i + prefix.Length <= count; i++)
                 {
                     if (!StartsWithPrefix(buffer, i) || (i > 0 && buffer[i - 1] != 0))

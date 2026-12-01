@@ -23,17 +23,26 @@ namespace CgStairFinder
         private static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")]
         private static extern int ShowWindow(IntPtr hwnd, int nCmdShow);
-        [DllImport("kernel32.dll")]
-        private static extern bool ReadProcessMemory(int hProcess, int lpBaseAddress, byte[] lpBuffer, int nSize, int lpNumberOfBytesRead);
-        [DllImport("kernel32.dll")]
-        private static extern int OpenProcess(int dwDesiredAccess, bool bInheritHandle, int dwProcessId);
-        [DllImport("kernel32.dll")]
-        private static extern void CloseHandle(int hObject);
         #endregion
 
         static readonly IDictionary<string, DetectLog> logs = new Dictionary<string, DetectLog>();
         MiniMapForm miniMap;
         readonly MapFileLocator mapFileLocator = new MapFileLocator();
+        CgMemoryLayout memoryLayout;
+        int? memoryLayoutProcessId;
+
+        /// <summary>
+        /// 取得遊戲變數位址, 特徵碼搜尋只在第一次或換視窗時做
+        /// </summary>
+        private CgMemoryLayout GetMemoryLayout(int processId, IntPtr hProcess)
+        {
+            if (memoryLayoutProcessId != processId)
+            {
+                memoryLayout = CgMemoryLayout.Resolve(hProcess);
+                memoryLayoutProcessId = processId;
+            }
+            return memoryLayout;
+        }
 
         private void CheckBox1_CheckedChanged(object sender, EventArgs e)
         {
@@ -168,7 +177,8 @@ namespace CgStairFinder
         {
             timer1.Interval = 500;
 
-            int? hProcess = null;
+            var hProcess = IntPtr.Zero;
+            var layout = default(CgMemoryLayout);
             var mapName = string.Empty; // e.g. 法蘭城
             var mapFile = default(FileInfo);
             var isSelectdWindow = comboBox1.SelectedIndex > 0; // 0 is 不選擇
@@ -184,16 +194,20 @@ namespace CgStairFinder
                         throw new Exception("視窗偵測失敗");
                     }
 
-                    hProcess = OpenProcess(0x1F0FFF, false, p.Id);
+                    hProcess = ProcessMemory.Open(p.Id);
+                    if (hProcess == IntPtr.Zero)
+                    {
+                        // 遊戲以系統管理員身分執行時, 一般權限無法開啟
+                        throw new Exception("無法開啟遊戲行程\n若遊戲是以系統管理員身分執行, 本程式也需要以系統管理員身分執行");
+                    }
+                    layout = GetMemoryLayout(p.Id, hProcess);
 
                     // 取地圖名
-                    var readMapNameBuffer = new byte[32];
-                    ReadProcessMemory(hProcess.Value, 0x95C870, readMapNameBuffer, readMapNameBuffer.Length, 0);
+                    var readMapNameBuffer = ProcessMemory.ReadBytes(hProcess, layout.MapNameAddress, 32) ?? new byte[0];
                     mapName = Encoding.Default.GetString(readMapNameBuffer.TakeWhile(x => x != 0).ToArray());
 
                     // 取當前地圖檔名
-                    // 字串在遊戲堆疊上, 位址不固定, 改用掃描方式尋找
-                    var path = mapFileLocator.GetMapFilePath(p.Id, new IntPtr(hProcess.Value));
+                    var path = mapFileLocator.GetMapFilePath(p.Id, hProcess, layout);
                     mapFile = path == null ? null : new FileInfo(Path.Combine(Settings.Default.cgDir, path));
                     if (mapFile == null || !mapFile.Exists)
                     {
@@ -228,15 +242,8 @@ namespace CgStairFinder
                 var south = default(int?);
                 if (isSelectdWindow)
                 {
-                    var buffer = new byte[4];
-                    try
-                    {
-                        ReadProcessMemory(hProcess.Value, 0x95C88C, buffer, 4, 0);
-                        east = (int)(BitConverter.ToSingle(buffer, 0) / 64);
-                        ReadProcessMemory(hProcess.Value, 0x95C890, buffer, 4, 0);
-                        south = (int)BitConverter.ToSingle(buffer, 0) / 64;
-                    }
-                    catch { /* 吃掉 */ }
+                    east = (int?)(ProcessMemory.ReadSingle(hProcess, layout.EastAddress) / 64);
+                    south = (int?)(ProcessMemory.ReadSingle(hProcess, layout.SouthAddress) / 64);
                 }
 
                 UpdateMiniMap(mapFile, cgStairs,
@@ -311,10 +318,7 @@ namespace CgStairFinder
             }
             finally
             {
-                if (hProcess.HasValue)
-                {
-                    CloseHandle(hProcess.Value);
-                }
+                ProcessMemory.Close(hProcess);
             }
         }
 
