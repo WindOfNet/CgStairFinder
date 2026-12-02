@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -61,9 +62,21 @@ namespace CgStairFinder
             var floor = ProcessMemory.ReadInt32(hProcess, layout.MapFloorAddress.Value);
             var sub = ProcessMemory.ReadInt32(hProcess, layout.MapSubAddress.Value);
             var id = ProcessMemory.ReadInt32(hProcess, layout.MapIdAddress.Value);
+            if (!floor.HasValue || !sub.HasValue || !id.HasValue)
+            {
+                return null;
+            }
 
-            // 還沒進入任何地圖 (e.g. 登入畫面) 時編號為 0
-            if (!floor.HasValue || !sub.HasValue || !id.HasValue || floor < 0 || sub < 0 || id <= 0)
+            return BuildMapPath(floor.Value, sub.Value, id.Value);
+        }
+
+        /// <summary>
+        /// 遊戲組地圖檔路徑的規則: floor 為 0 時是 map\0\{id}.dat, 否則是 map\{floor}\{sub}\{id}.dat.
+        /// 值不合理時 (還沒進入任何地圖, e.g. 登入畫面時編號為 0) 回傳 null
+        /// </summary>
+        internal static string BuildMapPath(int floor, int sub, int id)
+        {
+            if (floor < 0 || sub < 0 || id <= 0)
             {
                 return null;
             }
@@ -71,6 +84,24 @@ namespace CgStairFinder
             return floor == 0
                 ? $@"map\0\{id}.dat"
                 : $@"map\{floor}\{sub}\{id}.dat";
+        }
+
+        /// <summary>
+        /// 是否為地圖檔相對路徑的格式 (map\數字\...\數字.dat, 不分大小寫)
+        /// </summary>
+        internal static bool IsMapFilePath(string path) => path != null && mapFilePattern.IsMatch(path);
+
+        /// <summary>
+        /// map 資料夾下的檔案轉成相對於遊戲目錄的路徑, 格式與 <see cref="BuildMapPath"/> 相同 (e.g. map\1\3\2855.dat)
+        /// </summary>
+        internal static string GetRelativeMapPath(string mapDirectory, string mapFilePath)
+        {
+            var dir = mapDirectory.TrimEnd('\\');
+            if (!mapFilePath.StartsWith(dir + @"\", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException($"{mapFilePath} 不在 {mapDirectory} 之下", nameof(mapFilePath));
+            }
+            return Path.Combine("map", mapFilePath.Substring(dir.Length + 1));
         }
 
         private static string ReadPathAt(IntPtr hProcess, long address)

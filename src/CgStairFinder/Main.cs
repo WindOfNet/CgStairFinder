@@ -15,6 +15,7 @@ namespace CgStairFinder
         public Main()
         {
             InitializeComponent();
+            Text = DisplayText.APP_TITLE;
             ApplyTheme();
         }
 
@@ -62,11 +63,15 @@ namespace CgStairFinder
         #endregion
 
         const string NO_WINDOW_TEXT = "不選擇視窗";
-        const int PATH_DISPLAY_LENGTH = 16; // 路徑太長時只顯示最後幾個字
 
         readonly IDictionary<string, DetectLog> logs = new Dictionary<string, DetectLog>();
         readonly MapFileLocator mapFileLocator = new MapFileLocator();
-        MiniMapForm miniMap;
+        const int MINIMAP_MIN_WIDTH = 160;
+        readonly MiniMapControl miniMap = new MiniMapControl { Dock = DockStyle.Fill, Visible = false };
+        bool miniMapShown;
+        int sidePanelWidth;  // 左側控制項區塊的寬度
+        int miniMapWidth;    // 小地圖寬度, 隱藏後再顯示時還原
+        Size baseMinimumSize; // 不含小地圖時的視窗最小尺寸
         Font boldFont; // 清單中的樓梯類型文字
         int typeColumnWidth;
         CgMemoryLayout memoryLayout;
@@ -78,6 +83,8 @@ namespace CgStairFinder
         private class DetectState
         {
             public FileInfo MapFile { get; set; }
+            // 相對於遊戲目錄的路徑 (e.g. map\1\3\2855.dat). 迷宮與一般地圖可能同檔名, 紀錄要用完整路徑區分
+            public string RelativePath { get; set; }
             public string MapName { get; set; } = string.Empty; // e.g. 法蘭城
             public Point? Player { get; set; }                  // 玩家座標 (東, 南), 沒有選擇視窗時為 null
         }
@@ -96,8 +103,14 @@ namespace CgStairFinder
 
         private void Main_Load(object sender, EventArgs e)
         {
+            toolTip1.SetToolTip(comboBox1, "多開遊戲時請選擇要偵測的視窗\n「不選擇視窗」會讀取最後更新的地圖檔, 多個視窗同時移動時結果會來回切換");
             SetCgDirDisplayText();
             CgListReload(true);
+
+            // 預設開啟小地圖; 視窗因此變寬, 重新置中
+            InitMiniMap();
+            checkBox1.Checked = true;
+            CenterToScreen();
         }
 
         private void Main_FormClosing(object sender, FormClosingEventArgs e)
@@ -179,33 +192,60 @@ namespace CgStairFinder
 
         #region 小地圖
 
+        /// <summary>
+        /// 把小地圖放進主視窗右側: 左側控制項固定寬度, 小地圖填滿剩餘空間
+        /// (在程式碼中加入, 不放進 Designer)
+        /// </summary>
+        private void InitMiniMap()
+        {
+            Controls.Add(miniMap);
+            miniMap.BringToFront(); // Dock = Fill 的控制項要在最上層, 才會填滿其他 Dock 控制項以外的空間
+
+            // 以目前 (已依 DPI 縮放後) 的大小為準
+            sidePanelWidth = ClientSize.Width;
+            baseMinimumSize = MinimumSize;
+            miniMapWidth = ClientSize.Height; // 預設接近正方形
+        }
+
         private void CheckBox1_CheckedChanged(object sender, EventArgs e)
         {
-            if (!checkBox1.Checked)
+            SetMiniMapVisible(checkBox1.Checked);
+        }
+
+        /// <summary>
+        /// 顯示 / 隱藏小地圖, 同時加寬 / 縮回主視窗, 左側控制項維持原本寬度
+        /// </summary>
+        private void SetMiniMapVisible(bool visible)
+        {
+            if (visible == miniMapShown)
             {
-                miniMap?.Hide();
                 return;
             }
+            miniMapShown = visible;
 
-            if (miniMap == null || miniMap.IsDisposed)
+            SuspendLayout();
+            if (visible)
             {
-                miniMap = new MiniMapForm { Owner = this, Location = new Point(Right, Top) };
-                // 關閉小地圖視窗時只隱藏, 並取消勾選
-                miniMap.FormClosing += (s, args) =>
-                {
-                    if (args.CloseReason == CloseReason.UserClosing)
-                    {
-                        args.Cancel = true;
-                        checkBox1.Checked = false;
-                    }
-                };
+                tableLayoutPanel2.Dock = DockStyle.Left;
+                tableLayoutPanel2.Width = sidePanelWidth;
+                miniMap.Visible = true;
+                ClientSize = new Size(sidePanelWidth + miniMapWidth, ClientSize.Height);
+                MinimumSize = new Size(baseMinimumSize.Width + MINIMAP_MIN_WIDTH, baseMinimumSize.Height);
             }
-            miniMap.Show();
+            else
+            {
+                miniMapWidth = miniMap.Width; // 記住寬度, 再次顯示時還原
+                miniMap.Visible = false;
+                tableLayoutPanel2.Dock = DockStyle.Fill;
+                MinimumSize = baseMinimumSize;
+                ClientSize = new Size(sidePanelWidth, ClientSize.Height);
+            }
+            ResumeLayout();
         }
 
         private void UpdateMiniMap(FileInfo mapFile, CgMapData data, IList<CgStair> cgStairs, Point? player)
         {
-            if (miniMap != null && miniMap.Visible)
+            if (miniMapShown)
             {
                 miniMap.UpdateMap(mapFile, data, cgStairs, player);
             }
@@ -234,6 +274,18 @@ namespace CgStairFinder
                 return;
             }
 
+            // 多開時「不選擇視窗」會在各視窗的地圖之間切換, 先提醒
+            var gameCount = comboBox1.Items.OfType<Process>().Count();
+            if (!(comboBox1.SelectedItem is Process) && gameCount > 1 &&
+                MessageBox.Show(this,
+                    $"目前開啟了 {gameCount} 個遊戲視窗。\n\n" +
+                    "「不選擇視窗」會讀取最後更新的地圖檔, 多個視窗同時移動時, 偵測結果會在不同視窗的地圖之間切換。\n" +
+                    "建議在下拉選單選擇要偵測的遊戲視窗。\n\n仍要繼續嗎？",
+                    "提示", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.No)
+            {
+                return;
+            }
+
             Start();
         }
 
@@ -249,9 +301,10 @@ namespace CgStairFinder
         private void Stop()
         {
             timer1.Stop();
+            Text = DisplayText.APP_TITLE;
             label2.ResetText();
             listBox1.Items.Clear();
-            miniMap?.ClearMap();
+            miniMap.ClearMap();
             SetDetectButtonState(false);
             button2.Enabled = true;
             comboBox1.Enabled = true;
@@ -271,13 +324,14 @@ namespace CgStairFinder
                 var data = CgMapData.Load(state.MapFile);
                 var cgStairs = CgMapStairFinder.GetStairs(data);
 
-                label2.Text = ShortenPath(state.MapFile.FullName);
+                Text = DisplayText.GetDetectingTitle(state.MapName, state.MapFile.Name);
+                label2.Text = DisplayText.ShortenPath(state.MapFile.FullName);
                 UpdateMiniMap(state.MapFile, data, cgStairs, state.Player);
                 ShowStairs(cgStairs, state.Player);
 
                 if (cgStairs.Count > 0)
                 {
-                    logs[state.MapFile.Name] = new DetectLog { MapCode = state.MapFile.Name, MapName = state.MapName, CgStairs = cgStairs, DetectTime = DateTime.Now };
+                    logs[state.RelativePath] = new DetectLog { MapCode = state.RelativePath, MapName = state.MapName, CgStairs = cgStairs, DetectTime = DateTime.Now };
                 }
             }
             // 遊戲執行中會同時寫入地圖檔, 讀到寫一半的檔案時等下一次再讀
@@ -329,6 +383,7 @@ namespace CgStairFinder
                 return new DetectState
                 {
                     MapFile = mapFile,
+                    RelativePath = path,
                     MapName = Encoding.Default.GetString(nameBytes.TakeWhile(x => x != 0).ToArray()),
                     // 座標為 float, 除以 64 才是格子座標
                     Player = east.HasValue && south.HasValue ? new Point((int)(east.Value / 64), (int)(south.Value / 64)) : (Point?)null
@@ -342,10 +397,12 @@ namespace CgStairFinder
 
         /// <summary>
         /// 不選擇視窗: 取 map 資料夾下最後修改的地圖檔
+        /// 多開遊戲時, 最後修改的檔案會在各視窗的地圖之間變動, 所以多開時應選擇特定視窗
         /// </summary>
         private DetectState GetLatestMapFileState()
         {
-            var mapFile = new DirectoryInfo(Path.Combine(Settings.Default.cgDir, "map"))
+            var mapDir = new DirectoryInfo(Path.Combine(Settings.Default.cgDir, "map"));
+            var mapFile = mapDir
                 .GetFiles("*.dat", SearchOption.AllDirectories)
                 .OrderByDescending(f => f.LastWriteTime)
                 .FirstOrDefault();
@@ -354,8 +411,12 @@ namespace CgStairFinder
                 throw new Exception("map 資料夾中找不到地圖檔");
             }
 
-            Text = mapFile.Name;
-            return new DetectState { MapFile = mapFile };
+            return new DetectState
+            {
+                MapFile = mapFile,
+                // 與從遊戲記憶體取得的路徑相同格式: map\...\xxx.dat
+                RelativePath = MapFileLocator.GetRelativeMapPath(mapDir.FullName, mapFile.FullName)
+            };
         }
 
         private void ShowStairs(IList<CgStair> cgStairs, Point? player)
@@ -375,7 +436,7 @@ namespace CgStairFinder
                     listBox1.Items.Add(new StairListItem
                     {
                         Stair = c,
-                        Direction = player.HasValue ? GetDirectionArrow(c.East - player.Value.X, c.South - player.Value.Y) : string.Empty
+                        Direction = player.HasValue ? DisplayText.GetDirectionArrow(c.East - player.Value.X, c.South - player.Value.Y) : string.Empty
                     });
                 }
             }
@@ -383,26 +444,6 @@ namespace CgStairFinder
             {
                 listBox1.EndUpdate();
             }
-        }
-
-        // 遊戲畫面為 45 度菱形視角, 以「南」為 0 度、「東」為 90 度計算角度, 每 45 度一個方向
-        static readonly string[] directionArrows = { "↘", "→", "↗", "↑", "↖", "←", "↙", "↓" };
-
-        /// <summary>
-        /// 樓梯相對於玩家的方向 (畫面上的箭頭)
-        /// </summary>
-        static string GetDirectionArrow(int deltaEast, int deltaSouth)
-        {
-            var degrees = Math.Atan2(deltaEast, deltaSouth) / Math.PI * 180;
-            var sector = (int)Math.Round(degrees / 45);
-            return directionArrows[(sector % 8 + 8) % 8];
-        }
-
-        static string ShortenPath(string path)
-        {
-            return path.Length > PATH_DISPLAY_LENGTH + 2
-                ? $"...{path.Substring(path.Length - PATH_DISPLAY_LENGTH)}"
-                : path;
         }
 
         #endregion

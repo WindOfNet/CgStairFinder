@@ -78,6 +78,7 @@
     <Compile Include="CgMemoryLayout.cs" />
     <Compile Include="Defined.cs" />
     <Compile Include="DetectLog.cs" />
+    <Compile Include="DisplayText.cs" />
     <Compile Include="MapFileLocator.cs" />
     <Compile Include="Main.cs">
       <SubType>Form</SubType>
@@ -85,8 +86,8 @@
     <Compile Include="Main.Designer.cs">
       <DependentUpon>Main.cs</DependentUpon>
     </Compile>
-    <Compile Include="MiniMapForm.cs">
-      <SubType>Form</SubType>
+    <Compile Include="MiniMapControl.cs">
+      <SubType>Component</SubType>
     </Compile>
     <Compile Include="ProcessMemory.cs" />
     <Compile Include="Program.cs" />

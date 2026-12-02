@@ -13,8 +13,9 @@ namespace CgStairFinder
     /// 簡易小地圖 (仿遊戲內 45 度菱形視角)
     /// 黑色=未探索 白色=已探索 深灰=牆壁 紅色=上樓 綠色=下樓 洋紅=傳送
     /// 滑鼠滾輪以游標為中心縮放, 放大後可用左鍵拖曳平移
+    /// 嵌在主視窗右側 (字型沿用主視窗)
     /// </summary>
-    public class MiniMapForm : Form
+    public class MiniMapControl : Control
     {
         static readonly Color UnexploredColor = Color.Black;
         static readonly Color WalkableColor = Color.White;
@@ -41,22 +42,25 @@ namespace CgStairFinder
         Point? dragStart;
         PointF dragStartPan;
 
-        public MiniMapForm()
+        public MiniMapControl()
         {
-            Text = "小地圖";
             BackColor = Color.Black;
             ForeColor = Color.White;
             DoubleBuffered = true;
             ResizeRedraw = true;
-            ShowInTaskbar = false;
-            FormBorderStyle = FormBorderStyle.SizableToolWindow;
-            StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(360, 240);
-            MinimumSize = new Size(160, 120);
-            Font = new Font("微軟正黑體", 9F);
+            // 可取得焦點, 才收得到滑鼠滾輪訊息
+            SetStyle(ControlStyles.Selectable, true);
 
+            // 小地圖已嵌在主視窗, 最上層顯示改為作用在整個主視窗
             var topMostItem = new ToolStripMenuItem("最上層顯示") { CheckOnClick = true };
-            topMostItem.CheckedChanged += (s, e) => TopMost = topMostItem.Checked;
+            topMostItem.CheckedChanged += (s, e) =>
+            {
+                var form = FindForm();
+                if (form != null)
+                {
+                    form.TopMost = topMostItem.Checked;
+                }
+            };
             var resetZoomItem = new ToolStripMenuItem("重設縮放");
             resetZoomItem.Click += (s, e) =>
             {
@@ -78,7 +82,6 @@ namespace CgStairFinder
             mapBitmap = BuildBitmap(data, out teleports);
             mapWidth = data.Width;
             mapHeight = data.Height;
-            Text = $"小地圖 - {mapFile.Name}";
 
             if (mapFile.FullName != mapPath)
             {
@@ -99,7 +102,6 @@ namespace CgStairFinder
             stairs = new List<CgStair>();
             teleports = new List<Point>();
             player = null;
-            Text = "小地圖";
             ResetZoom();
             Invalidate();
         }
@@ -139,9 +141,23 @@ namespace CgStairFinder
             Invalidate();
         }
 
+        /// <summary>
+        /// 滑鼠移進小地圖時取得焦點, 不用先點一下就能直接用滾輪縮放
+        /// (只在主視窗是作用中視窗時, 避免把焦點從其他程式搶過來)
+        /// </summary>
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if (FindForm()?.ContainsFocus == true)
+            {
+                Focus();
+            }
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            Focus();
             if (e.Button == MouseButtons.Left && zoom > 1f)
             {
                 dragStart = e.Location;

@@ -15,7 +15,7 @@ namespace CgStairFinder
     internal class CgMemoryLayout
     {
         /// <summary>遊戲 exe 沒有啟用 ASLR (無 DYNAMIC_BASE), 固定載入在這個位址</summary>
-        const long IMAGE_BASE = 0x400000;
+        internal const long IMAGE_BASE = 0x400000;
 
         /// <summary>地圖名稱 (以系統 ANSI 字碼頁編碼的字串)</summary>
         public long MapNameAddress { get; private set; } = 0x95C870;
@@ -74,12 +74,17 @@ namespace CgStairFinder
         /// </summary>
         public static CgMemoryLayout Resolve(IntPtr hProcess)
         {
-            var layout = new CgMemoryLayout();
             var image = ReadExecutableImage(hProcess);
-            if (image == null)
-            {
-                return layout;
-            }
+            return image == null ? new CgMemoryLayout() : FromImage(image);
+        }
+
+        /// <summary>
+        /// 在 exe 映像 (image[0] 對應位址 <see cref="IMAGE_BASE"/>) 中搜尋特徵碼;
+        /// 找不到或取出的位址不在映像範圍內時, 該變數維持預設值
+        /// </summary>
+        internal static CgMemoryLayout FromImage(byte[] image)
+        {
+            var layout = new CgMemoryLayout();
 
             bool IsInImage(long address) => address >= IMAGE_BASE && address < IMAGE_BASE + image.Length;
 
