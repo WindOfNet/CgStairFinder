@@ -1,0 +1,65 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 專案概要
+
+CgStairFinder 是分析「魔力寶貝 (CrossGate)」地圖檔 (`map\**\*.dat`) 找出迷宮樓梯位置的 Windows 桌面工具。
+C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 csproj），方案檔在 [src/CgStairFinder.sln](src/CgStairFinder.sln)。
+
+程式碼註解、UI 文字、commit 訊息都使用**繁體中文**，新增內容請維持一致。
+
+## 建置與執行
+
+- 建置（會透過 vswhere 自動尋找 Visual Studio / Build Tools 的 MSBuild）：
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File .vscode/build.ps1 -Configuration Debug   # 或 Release
+  ```
+  輸出：`src/CgStairFinder/bin/<Configuration>/CgStairFinder.exe`
+- 新版 Build Tools 不再附 .NET Framework 4.6 目標套件。系統缺少時，`build.ps1` 會自動下載 NuGet 套件 `Microsoft.NETFramework.ReferenceAssemblies.net46` 到 `%LOCALAPPDATA%\CgStairFinder\refasm\`，並傳入 `TargetFrameworkRootPath` / `FrameworkPathOverride`。直接呼叫 MSBuild 時要自己帶這兩個參數。
+- VS Code 偵錯：`.vscode/launch.json` 的「Debug CgStairFinder」（`type: clr`，會先執行 `build-debug` task）。Debug 組態的 `DebugType` 必須維持 `portable`，VS Code 的偵錯器才讀得到符號。
+- [app.manifest](src/CgStairFinder/app.manifest) 設定 `asInvoker`，以一般權限執行即可（開啟遊戲行程只要求查詢 + 讀記憶體權限）。但遊戲若是以系統管理員身分執行，本程式也必須以系統管理員身分執行才開得了它的行程。
+- 專案沒有測試，也沒有 lint 設定。
+
+## 架構
+
+偵測流程由 [Main.cs](src/CgStairFinder/Main.cs) 的 `Timer1_Tick` 驅動（每 500ms 一次），分成兩種模式：
+
+1. **有選擇遊戲視窗**：從下拉選單選定的行程（`bluecg` / `bluehd` / `cg`）讀記憶體（`Main.ReadGameState`）
+   - 讀取其他行程記憶體的 Win32 API 都集中在 [ProcessMemory.cs](src/CgStairFinder/ProcessMemory.cs)。開啟行程只要求 `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ`
+   - 遊戲變數的位址由 [CgMemoryLayout.cs](src/CgStairFinder/CgMemoryLayout.cs) 用**特徵碼 (AOB)** 在遊戲程式碼中搜尋，從存取變數的指令取出位址，每個行程只搜尋一次（約 10ms）
+   - 地圖名稱：bluecg 為 `0x95C870`（字串以 `Encoding.Default` 解碼，也就是系統 ANSI 字碼頁）
+   - 玩家座標：bluecg 為 `0x95C88C`（東）/ `0x95C890`（南），為 float，要除以 64 才是格子座標
+   - 目前地圖檔路徑：由三個全域變數組成，bluecg 為 a=`0x92A21C`、b=`0x961F74`、c（地圖編號）=`0x970430`。a 為 0 時是 `map\0\{c}.dat`（一般地圖，例如 `map\0\1500.dat`），否則是 `map\{a}\{b}\{c}.dat`（迷宮，例如 `map\1\3\2855.dat`）。組路徑的邏輯在 [MapFileLocator.cs](src/CgStairFinder/MapFileLocator.cs)
+   - 備案：特徵碼找不到時（例如客戶端版本不同），地圖名稱和座標退回上面的固定位址；地圖檔路徑則改為掃描行程中可讀寫的私有記憶體，尋找 `map\...dat` 字串。這個方式可能抓到殘留的舊路徑，只當作備案
+   - 遊戲是 32 位元行程，exe 沒有啟用 ASLR，固定載入在 `0x400000`
+2. **不選擇視窗**：直接取 `<cgDir>\map` 底下最後修改的 `.dat` 檔（`Main.GetLatestMapFileState`）
+
+找到地圖檔後：
+- [CgMapData.cs](src/CgStairFinder/CgMapData.cs) 讀取整張地圖（地面 / 物件 / 旗標三層）
+- [StairFinder.cs](src/CgStairFinder/StairFinder.cs)（`CgMapStairFinder.GetStairs`）從 `CgMapData` 找出樓梯
+- [MiniMapForm.cs](src/CgStairFinder/MiniMapForm.cs) 繪製 45 度菱形視角的小地圖。每格畫成點陣圖的 1 像素，再用轉換矩陣轉成菱形。支援滑鼠滾輪以游標為中心縮放（1 ~ 16 倍）、放大後左鍵拖曳平移，右鍵選單可重設縮放；換到不同地圖時自動重設
+
+### 特徵碼 (AOB) 維護
+
+- `bluecg.exe` 有 VMProtect 加殼，程式碼段在 exe 檔中是空的，要等遊戲執行後才會解開，所以無法直接分析 exe 檔，特徵碼只能從執行中行程的記憶體搜尋
+- 特徵碼和對應的指令說明寫在 `CgMemoryLayout` 的註解裡。客戶端改版後如果特徵碼失效，要從執行中的遊戲讀出程式碼段（約 `0x401000` ~ `0x53E000`）重新反組譯：在資料區找格式字串 `%s\%d\%d\%d.dat`，從引用它的組路徑函式往回追，就能找到存放 a / b / c 的全域變數
+- 這次分析只有 bluecg 版本，`bluehd` / `cg` 客戶端還沒驗證過特徵碼是否適用
+
+### 地圖檔 (.dat) 格式
+
+格式參考 http://cgsword.com/filesystem_graphicmap.htm#mapdat。
+
+- 檔頭 20 bytes：offset 12 為寬（東）、offset 16 為高（南），都是 Int32
+- 檔頭之後依序是三層 `width*height` 的 `ushort` 陣列：**地面層、物件層、旗標層**，索引為 `east + south * width`
+- 旗標層值 `49155` (0xC003) 代表迷宮樓梯；樓梯是上樓還是下樓，要看同一格物件層的圖片編號 (gnum)，對照 `CgMapStairFinder.GetStType` 的查表
+- 旗標高位元組 `0xC0` 為可通行、`0xC1` 為不可通行；低位元組 `0x0A` 為場景轉換。小地圖的判斷規則（未探索、地圖外空地、隱藏物件編號範圍等）都寫在 `CgMapData.GetCellType`
+
+### 需要注意的地方
+
+- 遊戲執行中會同時寫入地圖檔，讀檔時可能拋出 `IOException` 或 `InvalidDataException`（讀到寫一半的檔案）。`Timer1_Tick` 會刻意吞掉這兩種例外，等下一次 tick 再讀，修改時要保留這個行為。
+- 每次 tick 只用 `CgMapData.Load` 讀一次地圖檔，同一份資料同時給 `CgMapStairFinder.GetStairs` 找樓梯、給 `MiniMapForm.UpdateMap` 畫小地圖。
+- 介面配色集中在 [Theme.cs](src/CgStairFinder/Theme.cs)（淺色風格；樓梯顏色為上樓紅、下樓綠，主視窗清單和小地圖共用）。配色在 `Main.ApplyTheme` 用程式碼套用，`Main.Designer.cs` 只放版面設定，讓 Visual Studio 設計工具仍能開啟。
+- 樓梯類型的顯示文字定義在 [Defined.cs](src/CgStairFinder/Defined.cs)，透過 `StairType` 的 `[Description]` 由 `CgStair.Translate` 取得。主視窗清單的項目是 `StairListItem`，底色直接依 `StairType` 決定。
+- 有兩份 Settings：程式實際使用的是根目錄的 [Settings.settings](src/CgStairFinder/Settings.settings)（類別 `CgStairFinder.Settings`，唯一設定是 user scope 的 `cgDir`，也就是魔力寶貝安裝目錄）。`Properties/Settings.settings` 是空的。
+- 偵測紀錄（`logs`）只存在記憶體中。按「紀錄」按鈕（`Button4_Click`）會寫到暫存檔並用記事本開啟。
