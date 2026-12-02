@@ -21,6 +21,7 @@ namespace CgStairFinder
     {
         ButtonKind kind = ButtonKind.Normal;
         string iconGlyph;
+        bool isChecked;
         bool hover, pressed;
 
         public ModernButton()
@@ -43,6 +44,14 @@ namespace CgStairFinder
         {
             get => iconGlyph;
             set { iconGlyph = value; Invalidate(); }
+        }
+
+        /// <summary>開關型按鈕的「開啟」狀態 (e.g. 維持在最上層): 以淡藍底與藍色圖示標示</summary>
+        [DefaultValue(false)]
+        public bool Checked
+        {
+            get => isChecked;
+            set { isChecked = value; Invalidate(); }
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -74,12 +83,20 @@ namespace CgStairFinder
                     border = p.Border;
                     break;
             }
+            if (isChecked && (kind == ButtonKind.Normal || kind == ButtonKind.Subtle))
+            {
+                back = Theme.Blend(p.Background, p.Accent, hover ? 0.28f : 0.18f);
+                fore = IsDarkAccentText(p) ? Theme.Blend(p.Accent, Color.White, 0.45f) : p.Accent;
+            }
             if (!Enabled)
             {
                 back = Theme.Blend(back, p.Background, 0.5f);
                 fore = p.SubtleText;
             }
         }
+
+        // 深色模式下藍色文字在深色底上太暗, 要調亮
+        static bool IsDarkAccentText(Palette p) => p == Theme.Dark;
 
         protected override void OnPaint(PaintEventArgs e)
         {

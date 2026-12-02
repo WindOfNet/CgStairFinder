@@ -69,6 +69,25 @@ namespace CgStairFinder.Tests
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void ModernButton_開關按鈕開啟時_以淡藍底標示(bool dark)
+        {
+            Theme.SetDark(dark);
+            using (var button = new ModernButton { Size = new Size(30, 30), Kind = ButtonKind.Subtle })
+            {
+                Color Center() { using (var b = Render(button)) { return b.GetPixel(4, 15); } }
+
+                var off = Center();
+                button.Checked = true;
+                var on = Center();
+
+                Assert.AreEqual(Theme.Current.Background.ToArgb(), off.ToArgb(), "未開啟時與視窗底色相同");
+                Assert.AreEqual(Theme.Blend(Theme.Current.Background, Theme.Current.Accent, 0.18f).ToArgb(), on.ToArgb(), "開啟時為淡藍底");
+            }
+        }
+
+        [TestMethod]
         public void ModernButton_主要與危險樣式_以實心色塊繪製()
         {
             using (var button = new ModernButton { Size = new Size(110, 32), Kind = ButtonKind.Primary })

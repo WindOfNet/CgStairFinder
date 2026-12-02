@@ -34,6 +34,8 @@
             this.timer1 = new System.Windows.Forms.Timer(this.components);
             this.tableLayoutPanel2 = new System.Windows.Forms.TableLayoutPanel();
             this.dirButton = new CgStairFinder.ModernButton();
+            this.topButtons = new System.Windows.Forms.FlowLayoutPanel();
+            this.pinButton = new CgStairFinder.ModernButton();
             this.themeButton = new CgStairFinder.ModernButton();
             this.comboBox1 = new CgStairFinder.FlatComboBox();
             this.flowLayoutPanel1 = new System.Windows.Forms.FlowLayoutPanel();
@@ -47,6 +49,7 @@
             this.checkBox1 = new System.Windows.Forms.CheckBox();
             this.linkLabel1 = new System.Windows.Forms.LinkLabel();
             this.tableLayoutPanel2.SuspendLayout();
+            this.topButtons.SuspendLayout();
             this.flowLayoutPanel1.SuspendLayout();
             this.listPanel.SuspendLayout();
             this.flowLayoutPanel2.SuspendLayout();
@@ -63,7 +66,7 @@
             this.tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 100F));
             this.tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle());
             this.tableLayoutPanel2.Controls.Add(this.dirButton, 0, 0);
-            this.tableLayoutPanel2.Controls.Add(this.themeButton, 1, 0);
+            this.tableLayoutPanel2.Controls.Add(this.topButtons, 1, 0);
             this.tableLayoutPanel2.Controls.Add(this.comboBox1, 0, 1);
             this.tableLayoutPanel2.Controls.Add(this.flowLayoutPanel1, 0, 2);
             this.tableLayoutPanel2.Controls.Add(this.statusCard, 0, 3);
@@ -91,19 +94,40 @@
             this.dirButton.Kind = CgStairFinder.ButtonKind.Subtle;
             this.dirButton.Location = new System.Drawing.Point(11, 11);
             this.dirButton.Name = "dirButton";
-            this.dirButton.Size = new System.Drawing.Size(206, 30);
+            this.dirButton.Size = new System.Drawing.Size(170, 30);
             this.dirButton.TabIndex = 5;
             this.dirButton.Text = "未設定魔力寶貝目錄";
             this.dirButton.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             this.dirButton.Click += new System.EventHandler(this.DirButton_Click);
             //
+            // topButtons
+            //
+            this.topButtons.AutoSize = true;
+            this.topButtons.Controls.Add(this.pinButton);
+            this.topButtons.Controls.Add(this.themeButton);
+            this.topButtons.Location = new System.Drawing.Point(184, 8);
+            this.topButtons.Margin = new System.Windows.Forms.Padding(0);
+            this.topButtons.Name = "topButtons";
+            this.topButtons.Size = new System.Drawing.Size(72, 36);
+            this.topButtons.TabIndex = 19;
+            this.topButtons.WrapContents = false;
+            //
+            // pinButton
+            //
+            this.pinButton.Kind = CgStairFinder.ButtonKind.Subtle;
+            this.pinButton.Location = new System.Drawing.Point(3, 3);
+            this.pinButton.Name = "pinButton";
+            this.pinButton.Size = new System.Drawing.Size(30, 30);
+            this.pinButton.TabIndex = 6;
+            this.pinButton.Click += new System.EventHandler(this.PinButton_Click);
+            //
             // themeButton
             //
             this.themeButton.Kind = CgStairFinder.ButtonKind.Subtle;
-            this.themeButton.Location = new System.Drawing.Point(223, 11);
+            this.themeButton.Location = new System.Drawing.Point(39, 3);
             this.themeButton.Name = "themeButton";
             this.themeButton.Size = new System.Drawing.Size(30, 30);
-            this.themeButton.TabIndex = 6;
+            this.themeButton.TabIndex = 7;
             this.themeButton.Click += new System.EventHandler(this.ThemeButton_Click);
             //
             // comboBox1
@@ -249,6 +273,7 @@
             this.Load += new System.EventHandler(this.Main_Load);
             this.tableLayoutPanel2.ResumeLayout(false);
             this.tableLayoutPanel2.PerformLayout();
+            this.topButtons.ResumeLayout(false);
             this.flowLayoutPanel1.ResumeLayout(false);
             this.listPanel.ResumeLayout(false);
             this.flowLayoutPanel2.ResumeLayout(false);
@@ -262,6 +287,8 @@
         private System.Windows.Forms.Timer timer1;
         private System.Windows.Forms.TableLayoutPanel tableLayoutPanel2;
         private CgStairFinder.ModernButton dirButton;
+        private System.Windows.Forms.FlowLayoutPanel topButtons;
+        private CgStairFinder.ModernButton pinButton;
         private CgStairFinder.ModernButton themeButton;
         private CgStairFinder.FlatComboBox comboBox1;
         private System.Windows.Forms.FlowLayoutPanel flowLayoutPanel1;

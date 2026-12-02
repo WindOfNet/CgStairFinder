@@ -27,6 +27,8 @@ namespace CgStairFinder
             button4.IconGlyph = Theme.GlyphLog;
             dirButton.IconGlyph = Theme.GlyphFolder;
             SetDetectButtonState(false);
+            SetTopMost(false);
+            miniMap.TopMostToggleRequested += (s, e) => PinButton_Click(s, e);
             ApplyTheme();
         }
 
@@ -68,6 +70,27 @@ namespace CgStairFinder
             button1.Text = detecting ? "停止偵測" : "開始偵測";
             button1.IconGlyph = detecting ? Theme.GlyphStop : Theme.GlyphPlay;
             button1.Kind = detecting ? ButtonKind.Danger : ButtonKind.Primary;
+        }
+
+        /// <summary>
+        /// 視窗維持在最上層 (圖釘按鈕與小地圖右鍵選單共用), 開啟時圖釘顯示為已釘選並以藍色標示
+        /// </summary>
+        private void SetTopMost(bool topMost)
+        {
+            TopMost = topMost;
+            pinButton.Checked = topMost;
+            pinButton.IconGlyph = topMost ? Theme.GlyphPinned : Theme.GlyphPin;
+            toolTip1.SetToolTip(pinButton, topMost ? "取消維持在最上層" : "視窗維持在最上層");
+        }
+
+        /// <summary>
+        /// 切換維持在最上層, 並立即存檔
+        /// </summary>
+        private void PinButton_Click(object sender, EventArgs e)
+        {
+            SetTopMost(!TopMost);
+            settings.TopMost = TopMost;
+            settingsStore.TrySave(settings);
         }
 
         /// <summary>
@@ -150,7 +173,7 @@ namespace CgStairFinder
 
             InitMiniMap();
             checkBox1.Checked = settings.MiniMapVisible; // 預設開啟
-            TopMost = settings.TopMost;
+            SetTopMost(settings.TopMost);
             RestoreWindowBounds();
         }
 

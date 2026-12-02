@@ -52,7 +52,7 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 - [StairFinder.cs](src/CgStairFinder/StairFinder.cs)（`CgMapStairFinder.GetStairs`）從 `CgMapData` 找出樓梯；`GetTeleports` 找出傳送點（每一格各一筆，判斷規則同小地圖的 `GetCellType`）。傳送點以 `StairType.Teleport` 表示，清單與紀錄都排在樓梯後面
 - [MiniMapControl.cs](src/CgStairFinder/MiniMapControl.cs) 繪製 45 度菱形視角的小地圖。每格畫成點陣圖的 1 像素，再用轉換矩陣轉成菱形。支援滑鼠滾輪以游標為中心縮放（1 ~ 16 倍）、放大後左鍵拖曳平移，右鍵選單可重設縮放；換到不同地圖時自動重設
   - 小地圖是嵌在主視窗右側的控制項（在 `Main.InitMiniMap` 用程式碼加入，不在 Designer 裡）。左側控制項區塊 `Dock = Left` 固定寬度，小地圖 `Dock = Fill`；「小地圖」勾選框預設勾選，取消時隱藏小地圖並把視窗縮回窄版（`Main.SetMiniMapVisible`）
-  - 右鍵選單的「最上層顯示」作用在整個主視窗
+  - 右鍵選單的「最上層顯示」作用在整個主視窗：小地圖只發出 `TopMostToggleRequested` 事件，由主視窗切換
 
 ### 特徵碼 (AOB) 維護
 
@@ -78,7 +78,7 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
   - 小地圖是固定的深色卡片（`Theme.Map*`），兩種模式共用，切換時不用重建地圖點陣圖
   - 樓梯顏色為上樓紅、下樓綠、傳送洋紅，主視窗清單和小地圖共用；清單底色 `GetStairTint` 依目前配色混色，深色模式的類型文字用 `GetStairTextColor` 調亮
   - 圖示用 Windows 內建字型（Windows 11 為 Segoe Fluent Icons，Windows 10 為 Segoe MDL2 Assets，字碼相同，見 `Theme.Glyph*`）；都沒有時按鈕只顯示文字
-- 自繪控制項在 [ModernControls.cs](src/CgStairFinder/ModernControls.cs)：`ModernButton`（圓角扁平按鈕 + 圖示，`Kind` 為 Normal / Primary / Danger / Subtle）、`FlatComboBox`（扁平下拉選單）、`StatusCard`（頂部狀態卡片）。繪製時直接讀 `Theme.Current`，所以 `Main.ApplyTheme` 切換配色後只要重畫。
+- 自繪控制項在 [ModernControls.cs](src/CgStairFinder/ModernControls.cs)：`ModernButton`（圓角扁平按鈕 + 圖示，`Kind` 為 Normal / Primary / Danger / Subtle）、`FlatComboBox`（扁平下拉選單）、`StatusCard`（頂部狀態卡片）。`ModernButton.Checked` 用於開關型按鈕（右上角的圖釘：維持在最上層，`Main.SetTopMost`，與小地圖右鍵選單共用狀態，記在設定檔的 `topMost`）。繪製時直接讀 `Theme.Current`，所以 `Main.ApplyTheme` 切換配色後只要重畫。
   - `FlatComboBox` 必須用 `UserPaint` 完全自行繪製本體；只在 `WM_PAINT` 之後疊畫的話，`DrawToBitmap` 等其他繪製路徑會露出系統樣式
   - 配色在 `Main.ApplyTheme` 用程式碼套用，`Main.Designer.cs` 只放版面設定，讓 Visual Studio 設計工具仍能開啟
 - 樓梯類型的顯示文字定義在 [Defined.cs](src/CgStairFinder/Defined.cs)，透過 `StairType` 的 `[Description]` 由 `CgStair.Translate` 取得。主視窗清單的項目是 `StairListItem`，底色直接依 `StairType` 決定。

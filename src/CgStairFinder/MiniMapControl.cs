@@ -46,6 +46,9 @@ namespace CgStairFinder
         Point? dragStart;
         PointF dragStartPan;
 
+        /// <summary>右鍵選單按下「最上層顯示」, 由主視窗切換 (與標題列旁的圖釘按鈕同一個設定)</summary>
+        public event EventHandler TopMostToggleRequested;
+
         public MiniMapControl()
         {
             BackColor = Theme.Current.Background;
@@ -55,16 +58,9 @@ namespace CgStairFinder
             // 可取得焦點, 才收得到滑鼠滾輪訊息
             SetStyle(ControlStyles.Selectable, true);
 
-            // 小地圖已嵌在主視窗, 最上層顯示改為作用在整個主視窗
-            var topMostItem = new ToolStripMenuItem("最上層顯示") { CheckOnClick = true };
-            topMostItem.CheckedChanged += (s, e) =>
-            {
-                var form = FindForm();
-                if (form != null)
-                {
-                    form.TopMost = topMostItem.Checked;
-                }
-            };
+            // 小地圖已嵌在主視窗, 最上層顯示作用在整個主視窗; 交給主視窗切換, 圖釘按鈕的狀態才會同步
+            var topMostItem = new ToolStripMenuItem("最上層顯示");
+            topMostItem.Click += (s, e) => TopMostToggleRequested?.Invoke(this, EventArgs.Empty);
             var resetZoomItem = new ToolStripMenuItem("重設縮放");
             resetZoomItem.Click += (s, e) =>
             {

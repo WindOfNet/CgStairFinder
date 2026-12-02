@@ -160,6 +160,8 @@ namespace CgStairFinder
         public const string GlyphMoon = "";           // QuietHours: 切換到深色
         public const string GlyphSun = "";            // Brightness: 切換到淺色
         public const string GlyphChevronDown = "";
+        public const string GlyphPin = "";            // 未釘選: 按一下維持在最上層
+        public const string GlyphPinned = "";         // 已釘選
 
         #endregion
 
