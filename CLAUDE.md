@@ -49,7 +49,7 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 
 找到地圖檔後：
 - [CgMapData.cs](src/CgStairFinder/CgMapData.cs) 讀取整張地圖（地面 / 物件 / 旗標三層）
-- [StairFinder.cs](src/CgStairFinder/StairFinder.cs)（`CgMapStairFinder.GetStairs`）從 `CgMapData` 找出樓梯
+- [StairFinder.cs](src/CgStairFinder/StairFinder.cs)（`CgMapStairFinder.GetStairs`）從 `CgMapData` 找出樓梯；`GetTeleports` 找出傳送點（每一格各一筆，判斷規則同小地圖的 `GetCellType`）。傳送點以 `StairType.Teleport` 表示，清單與紀錄都排在樓梯後面
 - [MiniMapControl.cs](src/CgStairFinder/MiniMapControl.cs) 繪製 45 度菱形視角的小地圖。每格畫成點陣圖的 1 像素，再用轉換矩陣轉成菱形。支援滑鼠滾輪以游標為中心縮放（1 ~ 16 倍）、放大後左鍵拖曳平移，右鍵選單可重設縮放；換到不同地圖時自動重設
   - 小地圖是嵌在主視窗右側的控制項（在 `Main.InitMiniMap` 用程式碼加入，不在 Designer 裡）。左側控制項區塊 `Dock = Left` 固定寬度，小地圖 `Dock = Fill`；「小地圖」勾選框預設勾選，取消時隱藏小地圖並把視窗縮回窄版（`Main.SetMiniMapVisible`）
   - 右鍵選單的「最上層顯示」作用在整個主視窗
@@ -81,6 +81,8 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
   - 先寫暫存檔再取代；檔案損壞時備份成 `.bak` 並使用預設值
   - 舊版用 .NET ApplicationSettings 存在 `%LOCALAPPDATA%\CgStairFinder\CgStairFinder.exe_*\<版本>\user.config`（位置隨 exe 路徑與版本變動）。新設定檔不存在時，會從最新且有值的 user.config 搬移遊戲目錄
   - 遊戲目錄在選擇時立即存檔；視窗與小地圖狀態在 `Main.OnFormClosed` 存檔
-- 偵測紀錄（`logs`）以地圖檔的相對路徑（例如 `map\1\3\2855.dat`）為 key，同一張地圖只保留最新一筆。不能只用檔名，因為迷宮和一般地圖可能同檔名。
+- 偵測紀錄（`logs`）包含樓梯與傳送點，以地圖檔的相對路徑（例如 `map\1\3\2855.dat`）為 key，同一張地圖只保留最新一筆。不能只用檔名，因為迷宮和一般地圖可能同檔名。
 - 使用者可能多開遊戲：選擇特定視窗時只讀該行程的資料，不受其他視窗影響；「不選擇視窗」取最後修改的地圖檔，多開時會在各視窗的地圖之間切換，所以多開時按開始偵測會先提醒。
-- 偵測紀錄只存在記憶體中。按「紀錄」按鈕（`Button4_Click`）會寫到暫存檔並用記事本開啟。
+- 遊戲視窗下拉選單每 2 秒自動更新（`Main.RefreshGameWindowList`，沒有「刷新」按鈕）。行程與視窗標題都沒變時不重建；偵測中與展開選單時不更新；選取規則在 `GameWindowList.ChooseSelectedIndex`（保留原本的選擇，選的遊戲關閉時改選第一個，原本沒有遊戲時自動選新開的遊戲）。
+- 偵測紀錄只存在記憶體中。按「紀錄」按鈕（`Button4_Click`）會寫到暫存檔並用記事本開啟，格式在 `DisplayText.FormatDetectLogs`（每張地圖一段、每個樓梯一行）。
+- 樓梯清單每次偵測都會呼叫 `Main.ShowStairs`：內容沒變時不重建，內容改變時保留捲動位置，只有換地圖才捲回最上面（使用者往下捲動時不能被拉回頂端）。

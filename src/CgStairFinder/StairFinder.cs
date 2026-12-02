@@ -15,7 +15,9 @@ namespace CgStairFinder
         [Description(Defined.STAIR_TYPE_MOVEABLE_DISPLAY_TEXT)]
         Jump, // 可移動
         [Description(Defined.STAIR_TYPE_UNKNOW_DISPLAY_TEXT)]
-        Unknow
+        Unknow,
+        [Description(Defined.STAIR_TYPE_TELEPORT_DISPLAY_TEXT)]
+        Teleport // 傳送點 (場景轉換), 不是樓梯; 排在最後, 紀錄依類型排序時會在樓梯之後
     }
 
     public struct CgStair
@@ -152,6 +154,25 @@ namespace CgStairFinder
                     {
                         // 樓梯是上樓還是下樓, 要看同一格物件層的圖片編號
                         result.Add(new CgStair { East = east, South = south, Type = GetStType(data.GetObject(east, south)) });
+                    }
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 找出所有傳送點 (場景轉換) 的格子, 每一格各一筆, 判斷規則同小地圖 (<see cref="CgMapData.GetCellType"/>)
+        /// </summary>
+        public static IList<CgStair> GetTeleports(CgMapData data)
+        {
+            var result = new List<CgStair>();
+            for (var south = 0; south < data.Height; south++)
+            {
+                for (var east = 0; east < data.Width; east++)
+                {
+                    if (data.GetCellType(east, south) == MapCellType.Teleport)
+                    {
+                        result.Add(new CgStair { East = east, South = south, Type = StairType.Teleport });
                     }
                 }
             }

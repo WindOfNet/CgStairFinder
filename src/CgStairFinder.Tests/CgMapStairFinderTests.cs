@@ -63,8 +63,36 @@ namespace CgStairFinder.Tests
         }
 
         [TestMethod]
+        public void GetTeleports_每一格傳送點各一筆_依南東順序()
+        {
+            var data = Load(new MapFileBuilder(4, 3)
+                .SetCell(1, 0, flag: MapFileBuilder.FLAG_TRANSITION)
+                .SetCell(2, 0, flag: MapFileBuilder.FLAG_TRANSITION)   // 與 (1,0) 相鄰, 不合併
+                .SetCell(0, 2, flag: MapFileBuilder.FLAG_TRANSITION)
+                .SetStair(3, 1, 12000));                                 // 樓梯不算傳送點
+
+            var teleports = CgMapStairFinder.GetTeleports(data);
+
+            CollectionAssert.AreEqual(
+                new[] { "1,0,Teleport", "2,0,Teleport", "0,2,Teleport" },
+                teleports.Select(s => $"{s.East},{s.South},{s.Type}").ToArray());
+        }
+
+        [TestMethod]
+        public void GetTeleports_判斷規則與小地圖相同_未探索的格子不算()
+        {
+            var data = Load(new MapFileBuilder(3, 1)
+                .SetCell(0, 0, flag: MapFileBuilder.FLAG_TRANSITION, ground: 0)    // 地面 0: 沒資料
+                .SetCell(1, 0, flag: MapFileBuilder.FLAG_TRANSITION, ground: 100)  // 地面 100: 地圖外
+                .SetCell(2, 0, flag: 0xC10A));                                     // 不可通行的旗標
+
+            Assert.AreEqual(0, CgMapStairFinder.GetTeleports(data).Count);
+        }
+
+        [TestMethod]
         public void Translate_回傳各類型的顯示文字()
         {
+            Assert.AreEqual(Defined.STAIR_TYPE_TELEPORT_DISPLAY_TEXT, CgStair.Translate(StairType.Teleport));
             Assert.AreEqual(Defined.STAIR_TYPE_UP_DISPLAY_TEXT, CgStair.Translate(StairType.Up));
             Assert.AreEqual(Defined.STAIR_TYPE_DOWN_DISPLAY_TEXT, CgStair.Translate(StairType.Down));
             Assert.AreEqual(Defined.STAIR_TYPE_MOVEABLE_DISPLAY_TEXT, CgStair.Translate(StairType.Jump));

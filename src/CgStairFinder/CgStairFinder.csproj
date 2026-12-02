@@ -81,6 +81,7 @@
     <Compile Include="DetectLog.cs" />
     <Compile Include="DisplayText.cs" />
     <Compile Include="GameText.cs" />
+    <Compile Include="GameWindowList.cs" />
     <Compile Include="MapFileLocator.cs" />
     <Compile Include="Main.cs">
       <SubType>Form</SubType>

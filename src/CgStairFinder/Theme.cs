@@ -26,6 +26,8 @@ namespace CgStairFinder
         public static readonly Color StairDown = Color.FromArgb(22, 163, 74);
         public static readonly Color StairJump = Color.FromArgb(120, 120, 120);
         public static readonly Color StairUnknown = Color.FromArgb(160, 160, 160);
+        // 傳送點: 洋紅 (小地圖也用這個顏色)
+        public static readonly Color Teleport = Color.FromArgb(217, 33, 217);
 
         public static Color GetStairColor(StairType type)
         {
@@ -34,6 +36,7 @@ namespace CgStairFinder
                 case StairType.Up: return StairUp;
                 case StairType.Down: return StairDown;
                 case StairType.Jump: return StairJump;
+                case StairType.Teleport: return Teleport;
                 default: return StairUnknown;
             }
         }

@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
 
 namespace CgStairFinder
 {
@@ -31,6 +34,41 @@ namespace CgStairFinder
             return path.Length > PATH_DISPLAY_LENGTH + 2
                 ? $"...{path.Substring(path.Length - PATH_DISPLAY_LENGTH)}"
                 : path;
+        }
+
+        const string RELEASE_URL = "https://github.com/WindOfNet/CgStairFinder/releases/latest";
+
+        /// <summary>
+        /// 匯出紀錄的文字: 每張地圖一段, 標題列為時間 / 地圖名稱 / 檔案, 之後每個樓梯或傳送點各一行, 段落間空一行
+        /// <code>
+        /// 2026-12-02 10:30:15  某某迷宮  map\1\3\2855.dat
+        ///   上樓　  東 12, 南 34
+        ///   可移動  東 56, 南 78
+        ///   傳送　  東 40, 南 14
+        /// </code>
+        /// </summary>
+        public static string FormatDetectLogs(IEnumerable<DetectLog> logs)
+        {
+            // 類型文字長度不一 (上樓 / 可移動), 用全形空白補齊, 記事本中座標才會對齊
+            var typeWidth = Enum.GetValues(typeof(StairType)).Cast<StairType>().Max(t => CgStair.Translate(t).Length);
+
+            var sb = new StringBuilder();
+            foreach (var log in logs.OrderBy(x => x.DetectTime))
+            {
+                var title = string.IsNullOrEmpty(log.MapName) ? "" : $"  {log.MapName}";
+                sb.AppendLine($"{log.DetectTime:yyyy-MM-dd HH:mm:ss}{title}  {log.MapCode}");
+
+                // 依類型排序 (上樓 > 下樓 > 可移動 > 不明 > 傳送), 同類型維持原本的順序
+                foreach (var point in log.CgStairs.OrderBy(a => a.Type))
+                {
+                    sb.AppendLine($"  {CgStair.Translate(point.Type).PadRight(typeWidth, '　')}  東 {point.East}, 南 {point.South}");
+                }
+                sb.AppendLine();
+            }
+
+            sb.AppendLine();
+            sb.AppendLine($"powered by CgStairFinder ({RELEASE_URL})");
+            return sb.ToString();
         }
 
         /// <summary>

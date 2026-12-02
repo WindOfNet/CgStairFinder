@@ -22,7 +22,7 @@ namespace CgStairFinder
         static readonly Color WallColor = Color.FromArgb(80, 80, 80);
         static readonly Color UpColor = Theme.StairUp;
         static readonly Color DownColor = Theme.StairDown;
-        static readonly Color TeleportColor = Color.Magenta;
+        static readonly Color TeleportColor = Theme.Teleport;
         static readonly Color PlayerColor = Color.DeepSkyBlue;
 
         const int MARGIN = 24;

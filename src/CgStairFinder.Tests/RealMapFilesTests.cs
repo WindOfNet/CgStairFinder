@@ -98,6 +98,14 @@ namespace CgStairFinder.Tests
                 }
                 stairCount += stairs.Count;
 
+                var teleports = CgMapStairFinder.GetTeleports(data);
+                foreach (var t in teleports)
+                {
+                    Assert.IsTrue(t.East >= 0 && t.East < data.Width && t.South >= 0 && t.South < data.Height,
+                        $"{file.Name} 的傳送點座標超出地圖範圍");
+                }
+                typeCounts[StairType.Teleport] = (typeCounts.TryGetValue(StairType.Teleport, out var tc) ? tc : 0) + teleports.Count;
+
                 // 小地圖會用到每一格的類型
                 for (var s = 0; s < data.Height; s++)
                 {

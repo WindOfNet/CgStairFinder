@@ -5,7 +5,6 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows.Forms;
 
 namespace CgStairFinder
@@ -15,6 +14,7 @@ namespace CgStairFinder
         public Main()
         {
             InitializeComponent();
+            windowListTimer = new Timer(components) { Interval = WINDOW_LIST_REFRESH_INTERVAL };
             Text = DisplayText.APP_TITLE;
             ApplyTheme();
         }
@@ -31,7 +31,6 @@ namespace CgStairFinder
             listBox1.BackColor = Theme.Surface;
             Theme.StyleLink(linkLabel1);
             Theme.StyleLink(linkLabel2);
-            Theme.StyleButton(button2);
             Theme.StyleButton(button3);
             Theme.StyleButton(button4);
             SetDetectButtonState(false);
@@ -63,6 +62,12 @@ namespace CgStairFinder
         #endregion
 
         const string NO_WINDOW_TEXT = "不選擇視窗";
+        const int WINDOW_LIST_REFRESH_INTERVAL = 2000; // 遊戲視窗清單的更新間隔 (ms)
+
+        readonly Timer windowListTimer;
+        string windowListSignature; // 上次清單內容, 沒變就不重建
+        int gameWindowCount;        // 上次清單中的遊戲數量
+        string listMapPath;         // 樓梯清單目前顯示的地圖, 換地圖時清單才捲回最上面
 
         readonly IDictionary<string, DetectLog> logs = new Dictionary<string, DetectLog>();
         readonly MapFileLocator mapFileLocator = new MapFileLocator();
@@ -109,7 +114,9 @@ namespace CgStairFinder
 
             toolTip1.SetToolTip(comboBox1, "多開遊戲時請選擇要偵測的視窗\n「不選擇視窗」會讀取最後更新的地圖檔, 多個視窗同時移動時結果會來回切換");
             SetCgDirDisplayText();
-            CgListReload(true);
+            RefreshGameWindowList(); // 第一次: 有遊戲時自動選第一個
+            windowListTimer.Tick += (s, args) => RefreshGameWindowList();
+            windowListTimer.Start();
 
             InitMiniMap();
             checkBox1.Checked = settings.MiniMapVisible; // 預設開啟
@@ -189,25 +196,44 @@ namespace CgStairFinder
             }
         }
 
-        private void CgListReload(bool selectFirstItem)
+        /// <summary>
+        /// 更新遊戲視窗下拉選單 (每 2 秒一次, 取代原本的「刷新」按鈕).
+        /// 行程與視窗標題都沒變時不重建, 並保留目前的選擇; 規則見 <see cref="GameWindowList.ChooseSelectedIndex"/>
+        /// </summary>
+        private void RefreshGameWindowList()
         {
+            // 偵測中選單是鎖住的, 而且偵測的遊戲關閉時要由 Timer1_Tick 停止偵測, 不能被這裡改掉選擇;
+            // 使用者展開選單時更新會打斷選擇
+            if (timer1.Enabled || comboBox1.DroppedDown)
+            {
+                return;
+            }
+
+            var processes = GameWindowList.GetGameProcesses();
+            var signature = GameWindowList.GetSignature(processes);
+            if (signature == windowListSignature)
+            {
+                processes.ForEach(p => p.Dispose());
+                return;
+            }
+
+            var index = GameWindowList.ChooseSelectedIndex(
+                (comboBox1.SelectedItem as Process)?.Id, gameWindowCount, processes.Select(p => p.Id).ToList());
+
+            comboBox1.BeginUpdate();
             foreach (var p in comboBox1.Items.OfType<Process>())
             {
                 p.Dispose();
             }
-
             comboBox1.Items.Clear();
             comboBox1.Items.Add(NO_WINDOW_TEXT);
-            comboBox1.Items.AddRange(Process.GetProcessesByName("bluecg"));
-            comboBox1.Items.AddRange(Process.GetProcessesByName("bluehd"));
-            comboBox1.Items.AddRange(Process.GetProcessesByName("cg"));
+            comboBox1.Items.AddRange(processes.ToArray<object>());
             comboBox1.DisplayMember = "MainWindowTitle";
-            comboBox1.SelectedIndex = selectFirstItem && comboBox1.Items.Count > 1 ? 1 : 0;
-        }
+            comboBox1.SelectedIndex = index;
+            comboBox1.EndUpdate();
 
-        private void Button2_Click(object sender, EventArgs e)
-        {
-            CgListReload(false);
+            windowListSignature = signature;
+            gameWindowCount = processes.Count;
         }
 
         /// <summary>
@@ -331,7 +357,6 @@ namespace CgStairFinder
             timer1.Interval = 10; // 第一次馬上偵測, 之後在 Timer1_Tick 改回 500ms
             timer1.Start();
             SetDetectButtonState(true);
-            button2.Enabled = false;
             comboBox1.Enabled = false;
         }
 
@@ -341,10 +366,11 @@ namespace CgStairFinder
             Text = DisplayText.APP_TITLE;
             label2.ResetText();
             listBox1.Items.Clear();
+            listMapPath = null;
             miniMap.ClearMap();
             SetDetectButtonState(false);
-            button2.Enabled = true;
             comboBox1.Enabled = true;
+            RefreshGameWindowList(); // 偵測期間沒有更新, 停止後馬上更新一次
         }
 
         /// <summary>
@@ -360,15 +386,18 @@ namespace CgStairFinder
                 var state = selectedProcess != null ? ReadGameState(selectedProcess) : GetLatestMapFileState();
                 var data = CgMapData.Load(state.MapFile);
                 var cgStairs = CgMapStairFinder.GetStairs(data);
+                var teleports = CgMapStairFinder.GetTeleports(data);
 
                 Text = DisplayText.GetDetectingTitle(state.MapName, state.MapFile.Name);
                 label2.Text = DisplayText.ShortenPath(state.MapFile.FullName);
-                UpdateMiniMap(state.MapFile, data, cgStairs, state.Player);
-                ShowStairs(cgStairs, state.Player);
+                UpdateMiniMap(state.MapFile, data, cgStairs, state.Player); // 小地圖自己會標出傳送點
+                ShowStairs(state.RelativePath, cgStairs, teleports, state.Player);
 
-                if (cgStairs.Count > 0)
+                // 紀錄: 樓梯在前, 傳送點在後
+                var points = cgStairs.Concat(teleports).ToList();
+                if (points.Count > 0)
                 {
-                    logs[state.RelativePath] = new DetectLog { MapCode = state.RelativePath, MapName = state.MapName, CgStairs = cgStairs, DetectTime = DateTime.Now };
+                    logs[state.RelativePath] = new DetectLog { MapCode = state.RelativePath, MapName = state.MapName, CgStairs = points, DetectTime = DateTime.Now };
                 }
             }
             // 遊戲執行中會同時寫入地圖檔, 讀到寫一半的檔案時等下一次再讀
@@ -456,26 +485,43 @@ namespace CgStairFinder
             };
         }
 
-        private void ShowStairs(IList<CgStair> cgStairs, Point? player)
+        /// <summary>
+        /// 顯示清單: 樓梯在前, 傳送點 (每一格各一筆) 在後.
+        /// 每次偵測 (500ms) 都會呼叫: 內容沒變時不重建; 內容改變 (e.g. 人物移動造成方向改變) 時保留捲動位置,
+        /// 只有換地圖時才回到最上面, 否則使用者往下捲動看清單時會一直被拉回頂端
+        /// </summary>
+        private void ShowStairs(string mapPath, IList<CgStair> cgStairs, IList<CgStair> teleports, Point? player)
         {
+            var items = new List<object>();
+            if (cgStairs.Count == 0)
+            {
+                // 迷宮裡沒有樓梯通常代表還沒探索到, 有傳送點時仍先提示
+                items.Add(teleports.Count == 0 ? "沒有找到任何樓梯或傳送點" : "沒有找到任何樓梯");
+            }
+            items.AddRange(cgStairs.Concat(teleports).Select(c => new StairListItem
+            {
+                Stair = c,
+                Direction = player.HasValue ? DisplayText.GetDirectionArrow(c.East - player.Value.X, c.South - player.Value.Y) : string.Empty
+            }));
+
+            var sameMap = mapPath == listMapPath;
+            if (sameMap && items.Select(i => i.ToString()).SequenceEqual(listBox1.Items.Cast<object>().Select(i => i.ToString())))
+            {
+                return;
+            }
+
+            var topIndex = listBox1.TopIndex;
             listBox1.BeginUpdate();
             try
             {
                 listBox1.Items.Clear();
-                if (cgStairs.Count == 0)
+                listBox1.Items.AddRange(items.ToArray());
+                // 換地圖時要明確捲回最上面: 在 BeginUpdate 期間清空再加入, ListBox 不一定會重設捲動位置
+                if (listBox1.Items.Count > 0)
                 {
-                    listBox1.Items.Add("沒有找到任何樓梯");
-                    return;
+                    listBox1.TopIndex = sameMap ? Math.Min(topIndex, listBox1.Items.Count - 1) : 0;
                 }
-
-                foreach (var c in cgStairs)
-                {
-                    listBox1.Items.Add(new StairListItem
-                    {
-                        Stair = c,
-                        Direction = player.HasValue ? DisplayText.GetDirectionArrow(c.East - player.Value.X, c.South - player.Value.Y) : string.Empty
-                    });
-                }
+                listMapPath = mapPath;
             }
             finally
             {
@@ -540,21 +586,8 @@ namespace CgStairFinder
                 return;
             }
 
-            var sb = new StringBuilder();
-            foreach (var log in logs.Values.OrderBy(x => x.DetectTime))
-            {
-                var stairs = string.Join(" | ", from a in log.CgStairs
-                                                orderby a.Type
-                                                select $"{a.East}, {a.South} -- {CgStair.Translate(a.Type)}");
-                sb.AppendLine($"{log.DetectTime:yyyy-MM-dd HH:mm:ss} {log.MapCode}({log.MapName}): {stairs}");
-            }
-
-            sb.AppendLine();
-            sb.AppendLine();
-            sb.AppendLine("powered by CgStairFinder (https://github.com/WindOfNet/CgStairFinder/releases/latest)");
-
             var tmpPath = Path.GetTempFileName();
-            File.WriteAllText(tmpPath, sb.ToString());
+            File.WriteAllText(tmpPath, DisplayText.FormatDetectLogs(logs.Values));
             Process.Start("notepad.exe", tmpPath);
         }
 

@@ -17,6 +17,14 @@ namespace CgStairFinder.Tests
         }
 
         [TestMethod]
+        public void GetStairColor_傳送點為洋紅色()
+        {
+            var teleport = Theme.GetStairColor(StairType.Teleport);
+
+            Assert.IsTrue(teleport.R > 150 && teleport.B > 150 && teleport.G < 100, "傳送點應為洋紅色系");
+        }
+
+        [TestMethod]
         public void GetStairTint_每種類型的淡色都比原色亮()
         {
             foreach (StairType type in Enum.GetValues(typeof(StairType)))
