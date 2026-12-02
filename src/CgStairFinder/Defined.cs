@@ -1,9 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-
-namespace CgStairFinder
+﻿namespace CgStairFinder
 {
     public static class Defined
     {
@@ -11,5 +6,6 @@ namespace CgStairFinder
         public const string STAIR_TYPE_DOWN_DISPLAY_TEXT = "下樓";
         public const string STAIR_TYPE_MOVEABLE_DISPLAY_TEXT = "可移動";
         public const string STAIR_TYPE_UNKNOW_DISPLAY_TEXT = "不明";
+        public const string STAIR_TYPE_TELEPORT_DISPLAY_TEXT = "傳送";
     }
 }

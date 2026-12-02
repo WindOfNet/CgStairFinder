@@ -1,0 +1,38 @@
+<!--
+  測試專案 (MSTest)
+  build.ps1 在系統缺少 .NET 4.6 目標套件時, 會以全域屬性傳入 4.6 的參考組件路徑給整個方案.
+  測試專案 target net48, 所以宣告 TreatAsLocalProperty, 遇到 4.6 的路徑時清掉, 改用 net48 的參考組件.
+-->
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="TargetFrameworkRootPath;FrameworkPathOverride">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>CgStairFinder.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="$(TargetFrameworkRootPath.Contains('ReferenceAssemblies.net46.'))">
+    <TargetFrameworkRootPath></TargetFrameworkRootPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(FrameworkPathOverride.EndsWith('v4.6'))">
+    <FrameworkPathOverride></FrameworkPathOverride>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CgStairFinder\CgStairFinder.csproj" />
+  </ItemGroup>
+
+</Project>

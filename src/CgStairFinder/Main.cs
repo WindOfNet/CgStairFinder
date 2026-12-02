@@ -1,12 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Data;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows.Forms;
 
 namespace CgStairFinder
@@ -16,6 +14,43 @@ namespace CgStairFinder
         public Main()
         {
             InitializeComponent();
+            windowListTimer = new Timer(components) { Interval = WINDOW_LIST_REFRESH_INTERVAL };
+            Text = DisplayText.APP_TITLE;
+            ApplyTheme();
+        }
+
+        /// <summary>
+        /// 套用配色 (寫在程式碼而非 Designer, 讓設計工具維持可開啟)
+        /// </summary>
+        private void ApplyTheme()
+        {
+            BackColor = Theme.Background;
+            ForeColor = Theme.Text;
+            label1.ForeColor = Theme.SubtleText;
+            label2.ForeColor = Theme.SubtleText;
+            listBox1.BackColor = Theme.Surface;
+            Theme.StyleLink(linkLabel1);
+            Theme.StyleLink(linkLabel2);
+            Theme.StyleButton(button3);
+            Theme.StyleButton(button4);
+            SetDetectButtonState(false);
+
+            boldFont = new Font(Font, FontStyle.Bold);
+            Disposed += (s, e) => boldFont.Dispose();
+            // 類型欄寬取最長的類型文字, 讓每列的方向箭頭對齊
+            typeColumnWidth = Enum.GetValues(typeof(StairType)).Cast<StairType>()
+                .Max(t => TextRenderer.MeasureText(CgStair.Translate(t), boldFont, Size.Empty, TextFormatFlags.NoPadding).Width);
+        }
+
+        /// <summary>
+        /// 開始偵測按鈕: 未偵測時為藍色「開始偵測」, 偵測中為紅色「停止偵測」
+        /// </summary>
+        private void SetDetectButtonState(bool detecting)
+        {
+            button1.Text = detecting ? "停止偵測" : "開始偵測";
+            Theme.StylePrimaryButton(button1,
+                detecting ? Theme.Danger : Theme.Accent,
+                detecting ? Theme.DangerHover : Theme.AccentHover);
         }
 
         #region dll import
@@ -23,25 +58,113 @@ namespace CgStairFinder
         private static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")]
         private static extern int ShowWindow(IntPtr hwnd, int nCmdShow);
-        [DllImport("kernel32.dll")]
-        private static extern bool ReadProcessMemory(int hProcess, int lpBaseAddress, byte[] lpBuffer, int nSize, int lpNumberOfBytesRead);
-        [DllImport("kernel32.dll")]
-        private static extern int OpenProcess(int dwDesiredAccess, bool bInheritHandle, int dwProcessId);
-        [DllImport("kernel32.dll")]
-        private static extern void CloseHandle(int hObject);
+        const int SW_RESTORE = 9;
         #endregion
 
-        static readonly IDictionary<string, DetectLog> logs = new Dictionary<string, DetectLog>();
+        const string NO_WINDOW_TEXT = "不選擇視窗";
+        const int WINDOW_LIST_REFRESH_INTERVAL = 2000; // 遊戲視窗清單的更新間隔 (ms)
+
+        readonly Timer windowListTimer;
+        string windowListSignature; // 上次清單內容, 沒變就不重建
+        int gameWindowCount;        // 上次清單中的遊戲數量
+        string listMapPath;         // 樓梯清單目前顯示的地圖, 換地圖時清單才捲回最上面
+
+        readonly IDictionary<string, DetectLog> logs = new Dictionary<string, DetectLog>();
+        readonly MapFileLocator mapFileLocator = new MapFileLocator();
+        readonly SettingsStore settingsStore = SettingsStore.CreateDefault();
+        AppSettings settings = new AppSettings();
+        const int MINIMAP_MIN_WIDTH = 160;
+        readonly MiniMapControl miniMap = new MiniMapControl { Dock = DockStyle.Fill, Visible = false };
+        bool miniMapShown;
+        int sidePanelWidth;  // 左側控制項區塊的寬度
+        int miniMapWidth;    // 小地圖寬度, 隱藏後再顯示時還原
+        Size baseMinimumSize; // 不含小地圖時的視窗最小尺寸
+        Font boldFont; // 清單中的樓梯類型文字
+        int typeColumnWidth;
+        CgMemoryLayout memoryLayout;
+        int? memoryLayoutProcessId;
+
+        /// <summary>
+        /// 一次偵測取得的遊戲狀態
+        /// </summary>
+        private class DetectState
+        {
+            public FileInfo MapFile { get; set; }
+            // 相對於遊戲目錄的路徑 (e.g. map\1\3\2855.dat). 迷宮與一般地圖可能同檔名, 紀錄要用完整路徑區分
+            public string RelativePath { get; set; }
+            public string MapName { get; set; } = string.Empty; // e.g. 法蘭城
+            public Point? Player { get; set; }                  // 玩家座標 (東, 南), 沒有選擇視窗時為 null
+        }
+
+        /// <summary>
+        /// 清單項目: 保留樓梯資料, 讓繪製時直接依類型決定底色
+        /// </summary>
+        private class StairListItem
+        {
+            public CgStair Stair { get; set; }
+            public string Direction { get; set; } = string.Empty; // 相對玩家的方向箭頭, 沒有座標時為空
+            public string Coordinate => $"東 {Stair.East}, 南 {Stair.South}";
+            public string TypeText => CgStair.Translate(Stair.Type);
+            public override string ToString() => $"{Coordinate} {Direction} -- {TypeText}";
+        }
 
         private void Main_Load(object sender, EventArgs e)
         {
+            settings = settingsStore.Load();
+
+            toolTip1.SetToolTip(comboBox1, "多開遊戲時請選擇要偵測的視窗\n「不選擇視窗」會讀取最後更新的地圖檔, 多個視窗同時移動時結果會來回切換");
             SetCgDirDisplayText();
-            CgListReload(true);
+            RefreshGameWindowList(); // 第一次: 有遊戲時自動選第一個
+            windowListTimer.Tick += (s, args) => RefreshGameWindowList();
+            windowListTimer.Start();
+
+            InitMiniMap();
+            checkBox1.Checked = settings.MiniMapVisible; // 預設開啟
+            TopMost = settings.TopMost;
+            RestoreWindowBounds();
         }
+
+        /// <summary>
+        /// 還原上次的視窗位置與大小; 沒有紀錄或位置已不在任何螢幕上 (e.g. 拔掉外接螢幕) 時置中顯示
+        /// </summary>
+        private void RestoreWindowBounds()
+        {
+            var saved = settings.Window;
+            if (saved != null && saved.IsVisibleOn(Screen.AllScreens.Select(s => s.WorkingArea)))
+            {
+                Bounds = saved.ToRectangle();
+                return;
+            }
+            CenterToScreen();
+        }
+
+        private void Main_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (logs.Count > 0)
+            {
+                e.Cancel = MessageBox.Show(this, "是否要結束程式？ (紀錄將會清除)", "提示", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.No;
+            }
+        }
+
+        /// <summary>
+        /// 關閉時記住視窗位置、大小、小地圖與最上層顯示
+        /// </summary>
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            // 最小化時 Bounds 不是實際位置, 改用還原後的位置
+            settings.Window = WindowBounds.From(WindowState == FormWindowState.Normal ? Bounds : RestoreBounds);
+            settings.MiniMapVisible = miniMapShown;
+            settings.MiniMapWidth = miniMapShown ? miniMap.Width : miniMapWidth;
+            settings.TopMost = TopMost;
+            settingsStore.TrySave(settings); // 關閉時存不了也不打擾使用者
+            base.OnFormClosed(e);
+        }
+
+        #region 設定 / 視窗清單
 
         private void SetCgDirDisplayText()
         {
-            var cgDir = Settings.Default.cgDir;
+            var cgDir = settings.CgDir;
 
             if (string.IsNullOrEmpty(cgDir))
             {
@@ -55,27 +178,145 @@ namespace CgStairFinder
 
         private void LinkLabel2_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
-            FolderBrowserDialog folderSelectionDialog = new FolderBrowserDialog
+            using (var dialog = new FolderBrowserDialog { Description = "選擇魔力寶貝資料夾", SelectedPath = settings.CgDir })
             {
-                Description = "選擇魔力寶貝資料夾"
-            };
+                // 按取消時不更動原本的設定
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
 
-            folderSelectionDialog.ShowDialog();
-            Settings.Default.cgDir = folderSelectionDialog.SelectedPath;
-            Settings.Default.Save();
+                settings.CgDir = dialog.SelectedPath;
+            }
             SetCgDirDisplayText();
+
+            if (!settingsStore.TrySave(settings))
+            {
+                MessageBox.Show(this, "無法儲存設定檔, 下次開啟程式時需要重新選擇魔力寶貝資料夾", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
-        private void CgListReload(bool selectFirstItem)
+        /// <summary>
+        /// 更新遊戲視窗下拉選單 (每 2 秒一次, 取代原本的「刷新」按鈕).
+        /// 行程與視窗標題都沒變時不重建, 並保留目前的選擇; 規則見 <see cref="GameWindowList.ChooseSelectedIndex"/>
+        /// </summary>
+        private void RefreshGameWindowList()
         {
+            // 偵測中選單是鎖住的, 而且偵測的遊戲關閉時要由 Timer1_Tick 停止偵測, 不能被這裡改掉選擇;
+            // 使用者展開選單時更新會打斷選擇
+            if (timer1.Enabled || comboBox1.DroppedDown)
+            {
+                return;
+            }
+
+            var processes = GameWindowList.GetGameProcesses();
+            var signature = GameWindowList.GetSignature(processes);
+            if (signature == windowListSignature)
+            {
+                processes.ForEach(p => p.Dispose());
+                return;
+            }
+
+            var index = GameWindowList.ChooseSelectedIndex(
+                (comboBox1.SelectedItem as Process)?.Id, gameWindowCount, processes.Select(p => p.Id).ToList());
+
+            comboBox1.BeginUpdate();
+            foreach (var p in comboBox1.Items.OfType<Process>())
+            {
+                p.Dispose();
+            }
             comboBox1.Items.Clear();
-            comboBox1.Items.Add("不選擇視窗");
-            comboBox1.Items.AddRange(Process.GetProcessesByName("bluecg"));
-            comboBox1.Items.AddRange(Process.GetProcessesByName("bluehd"));
-            comboBox1.Items.AddRange(Process.GetProcessesByName("cg"));
+            comboBox1.Items.Add(NO_WINDOW_TEXT);
+            comboBox1.Items.AddRange(processes.ToArray<object>());
             comboBox1.DisplayMember = "MainWindowTitle";
-            comboBox1.SelectedIndex = Convert.ToInt32(selectFirstItem && comboBox1.Items.Count > 1);
+            comboBox1.SelectedIndex = index;
+            comboBox1.EndUpdate();
+
+            windowListSignature = signature;
+            gameWindowCount = processes.Count;
         }
+
+        /// <summary>
+        /// 切換到選擇的遊戲視窗
+        /// </summary>
+        private void Button3_Click(object sender, EventArgs e)
+        {
+            if (!(comboBox1.SelectedItem is Process process) || process.HasExited)
+            {
+                return;
+            }
+
+            ShowWindow(process.MainWindowHandle, SW_RESTORE);
+            SetForegroundWindow(process.MainWindowHandle);
+        }
+
+        #endregion
+
+        #region 小地圖
+
+        /// <summary>
+        /// 把小地圖放進主視窗右側: 左側控制項固定寬度, 小地圖填滿剩餘空間
+        /// (在程式碼中加入, 不放進 Designer)
+        /// </summary>
+        private void InitMiniMap()
+        {
+            Controls.Add(miniMap);
+            miniMap.BringToFront(); // Dock = Fill 的控制項要在最上層, 才會填滿其他 Dock 控制項以外的空間
+
+            // 以目前 (已依 DPI 縮放後) 的大小為準
+            sidePanelWidth = ClientSize.Width;
+            baseMinimumSize = MinimumSize;
+            // 上次的寬度, 沒有紀錄時預設接近正方形
+            miniMapWidth = Math.Max(settings.MiniMapWidth ?? ClientSize.Height, MINIMAP_MIN_WIDTH);
+        }
+
+        private void CheckBox1_CheckedChanged(object sender, EventArgs e)
+        {
+            SetMiniMapVisible(checkBox1.Checked);
+        }
+
+        /// <summary>
+        /// 顯示 / 隱藏小地圖, 同時加寬 / 縮回主視窗, 左側控制項維持原本寬度
+        /// </summary>
+        private void SetMiniMapVisible(bool visible)
+        {
+            if (visible == miniMapShown)
+            {
+                return;
+            }
+            miniMapShown = visible;
+
+            SuspendLayout();
+            if (visible)
+            {
+                tableLayoutPanel2.Dock = DockStyle.Left;
+                tableLayoutPanel2.Width = sidePanelWidth;
+                miniMap.Visible = true;
+                ClientSize = new Size(sidePanelWidth + miniMapWidth, ClientSize.Height);
+                MinimumSize = new Size(baseMinimumSize.Width + MINIMAP_MIN_WIDTH, baseMinimumSize.Height);
+            }
+            else
+            {
+                miniMapWidth = miniMap.Width; // 記住寬度, 再次顯示時還原
+                miniMap.Visible = false;
+                tableLayoutPanel2.Dock = DockStyle.Fill;
+                MinimumSize = baseMinimumSize;
+                ClientSize = new Size(sidePanelWidth, ClientSize.Height);
+            }
+            ResumeLayout();
+        }
+
+        private void UpdateMiniMap(FileInfo mapFile, CgMapData data, IList<CgStair> cgStairs, Point? player)
+        {
+            if (miniMapShown)
+            {
+                miniMap.UpdateMap(mapFile, data, cgStairs, player);
+            }
+        }
+
+        #endregion
+
+        #region 偵測
 
         /// <summary>
         /// 按下開始偵測按鈕觸發
@@ -88,11 +329,23 @@ namespace CgStairFinder
                 return;
             }
 
-            var cgDir = Settings.Default.cgDir;
+            var cgDir = settings.CgDir;
             if (string.IsNullOrEmpty(cgDir) ||
-                !Directory.Exists($@"{cgDir}\map"))
+                !Directory.Exists(Path.Combine(cgDir, "map")))
             {
                 MessageBox.Show(this, "啟動失敗, 請確認路徑是否正確", "訊息", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            // 多開時「不選擇視窗」會在各視窗的地圖之間切換, 先提醒
+            var gameCount = comboBox1.Items.OfType<Process>().Count();
+            if (!(comboBox1.SelectedItem is Process) && gameCount > 1 &&
+                MessageBox.Show(this,
+                    $"目前開啟了 {gameCount} 個遊戲視窗。\n\n" +
+                    "「不選擇視窗」會讀取最後更新的地圖檔, 多個視窗同時移動時, 偵測結果會在不同視窗的地圖之間切換。\n" +
+                    "建議在下拉選單選擇要偵測的遊戲視窗。\n\n仍要繼續嗎？",
+                    "提示", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.No)
+            {
                 return;
             }
 
@@ -101,21 +354,23 @@ namespace CgStairFinder
 
         private void Start()
         {
-            timer1.Interval = 10;
+            timer1.Interval = 10; // 第一次馬上偵測, 之後在 Timer1_Tick 改回 500ms
             timer1.Start();
-            button1.Text = "停止偵測";
-            button2.Enabled = false;
+            SetDetectButtonState(true);
             comboBox1.Enabled = false;
         }
 
         private void Stop()
         {
             timer1.Stop();
+            Text = DisplayText.APP_TITLE;
             label2.ResetText();
             listBox1.Items.Clear();
-            button1.Text = "開始偵測";
-            button2.Enabled = true;
+            listMapPath = null;
+            miniMap.ClearMap();
+            SetDetectButtonState(false);
             comboBox1.Enabled = true;
+            RefreshGameWindowList(); // 偵測期間沒有更新, 停止後馬上更新一次
         }
 
         /// <summary>
@@ -124,235 +379,216 @@ namespace CgStairFinder
         private void Timer1_Tick(object sender, EventArgs e)
         {
             timer1.Interval = 500;
-
-            int? hProcess = null;
-            var mapName = string.Empty; // e.g. 法蘭城
-            var mapFile = default(FileInfo);
-            var isSelectdWindow = comboBox1.SelectedIndex > 0; // 0 is 不選擇
+            var selectedProcess = comboBox1.SelectedItem as Process;
 
             try
             {
-                // 有選擇視窗
-                if (isSelectdWindow)
+                var state = selectedProcess != null ? ReadGameState(selectedProcess) : GetLatestMapFileState();
+                var data = CgMapData.Load(state.MapFile);
+                var cgStairs = CgMapStairFinder.GetStairs(data);
+                var teleports = CgMapStairFinder.GetTeleports(data);
+
+                Text = DisplayText.GetDetectingTitle(state.MapName, state.MapFile.Name);
+                label2.Text = DisplayText.ShortenPath(state.MapFile.FullName);
+                UpdateMiniMap(state.MapFile, data, cgStairs, state.Player); // 小地圖自己會標出傳送點
+                ShowStairs(state.RelativePath, cgStairs, teleports, state.Player);
+
+                // 紀錄: 樓梯在前, 傳送點在後
+                var points = cgStairs.Concat(teleports).ToList();
+                if (points.Count > 0)
                 {
-                    var p = (Process)comboBox1.SelectedItem;
-                    if (p.HasExited)
-                    {
-                        throw new Exception("視窗偵測失敗");
-                    }
-
-                    hProcess = OpenProcess(0x1F0FFF, false, p.Id);
-
-                    // 取地圖名
-                    var readMapNameBuffer = new byte[32];
-                    ReadProcessMemory(hProcess.Value, 0x95C870, readMapNameBuffer, readMapNameBuffer.Length, 0);
-                    mapName = Encoding.Default.GetString(readMapNameBuffer.TakeWhile(x => x != 0).ToArray());
-
-                    // 取當前地圖檔名
-                    var readMapFileBuffer = new byte[32];
-                    ReadProcessMemory(hProcess.Value, 0x18CCC8, readMapFileBuffer, readMapFileBuffer.Length, 0);
-                    var path = Encoding.Default.GetString(readMapFileBuffer.TakeWhile(x => x != 0).ToArray());
-                    mapFile = new FileInfo(Path.Combine(Settings.Default.cgDir, path));
-                    if (!mapFile.Exists)
-                    {
-                        throw new Exception("無法讀取地圖檔");
-                    }
-                }
-                else
-                {
-                    mapFile =
-                        new DirectoryInfo($@"{Settings.Default.cgDir}\map")
-                        .GetFiles("*.dat", SearchOption.AllDirectories)
-                        .OrderByDescending(f => f.LastWriteTime)
-                        .FirstOrDefault();
-                    Text = mapFile.Name;
-                }
-
-                label2.Text = mapFile.FullName;
-                if (label2.Text.Length > 18)
-                {
-                    var c = mapFile.FullName.ToCharArray();
-                    Array.Reverse(c);
-                    Array.Resize(ref c, 16);
-                    Array.Reverse(c);
-                    label2.Text = $"...{new string(c)}";
-                }
-
-                listBox1.Items.Clear();
-                var cgStairs = new CgMapStairFinder(mapFile).GetStairs();
-
-                if (cgStairs.Count == 0)
-                {
-                    listBox1.Items.Add("沒有找到任何樓梯");
-                    return;
-                }
-
-                logs[mapFile.Name] = new DetectLog { MapCode = mapFile.Name, MapName = mapName, CgStairs = cgStairs, DetectTime = DateTime.Now };
-
-                foreach (var c in cgStairs)
-                {
-                    var type = CgStair.Translate(c.Type);
-                    if (!isSelectdWindow)
-                    {
-                        listBox1.Items.Add($"東{c.East}, 南{c.South} -- {type}");
-                        continue;
-                    }
-
-                    // 取當前座標
-                    var east = default(int?);
-                    var south = default(int?);
-                    var buffer = new byte[4];
-                    try
-                    {
-                        ReadProcessMemory(hProcess.Value, 0x95C88C, buffer, 4, 0);
-                        east = (int)(BitConverter.ToSingle(buffer, 0) / 64);
-                        ReadProcessMemory(hProcess.Value, 0x95C890, buffer, 4, 0);
-                        south = (int)BitConverter.ToSingle(buffer, 0) / 64;
-                    }
-                    catch { /* 吃掉 */ }
-
-                    var direction = string.Empty;
-                    if (east.HasValue && south.HasValue)
-                    {
-                        #region 計算樓梯方向
-                        var r = Math.Atan2(c.East - east.Value, c.South - south.Value) / Math.PI * 180;
-
-                        if (r <= -135 + 22.5 && r >= -135 - 22.5)
-                        {
-                            direction = "←";
-                        }
-                        if (r <= -90 + 22.5 && r >= -90 - 22.5)
-                        {
-                            direction = "↙";
-                        }
-                        if (r <= -45 + 22.5 && r >= -45 - 22.5)
-                        {
-                            direction = "↓";
-                        }
-                        if (r <= 0 + 22.5 && r >= 0 - 22.5)
-                        {
-                            direction = "↘";
-                        }
-                        if (r <= 45 + 22.5 && r >= 45 - 22.5)
-                        {
-                            direction = "→";
-                        }
-                        if (r <= 90 + 22.5 && r >= 90 - 22.5)
-                        {
-                            direction = "↗";
-                        }
-                        if (r <= 135 + 22.5 && r >= 135 - 22.5)
-                        {
-                            direction = "↑";
-                        }
-                        if (r < -135 - 22.5 || (r <= 180 + 22.5 && r >= 180 - 22.5))
-                        {
-                            direction = "↖";
-                        }
-                        #endregion
-                    }
-
-                    listBox1.Items.Add($"東{c.East}, 南{c.South} {direction} -- {type}");
+                    logs[state.RelativePath] = new DetectLog { MapCode = state.RelativePath, MapName = state.MapName, CgStairs = points, DetectTime = DateTime.Now };
                 }
             }
-            catch (IOException) { return; }
+            // 遊戲執行中會同時寫入地圖檔, 讀到寫一半的檔案時等下一次再讀
+            catch (Exception ex) when (ex is IOException || ex is InvalidDataException) { }
             catch (Exception ex)
             {
                 Stop();
                 MessageBox.Show(this, $"發生錯誤, 自動偵測已停止\n\n{ex.Message}", "訊息", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+        }
+
+        /// <summary>
+        /// 有選擇視窗: 從遊戲記憶體讀取地圖名稱、地圖檔路徑、玩家座標
+        /// </summary>
+        private DetectState ReadGameState(Process process)
+        {
+            if (process.HasExited)
+            {
+                throw new Exception("視窗偵測失敗");
+            }
+
+            var hProcess = ProcessMemory.Open(process.Id);
+            if (hProcess == IntPtr.Zero)
+            {
+                // 遊戲以系統管理員身分執行時, 一般權限無法開啟
+                throw new Exception("無法開啟遊戲行程\n若遊戲是以系統管理員身分執行, 本程式也需要以系統管理員身分執行");
+            }
+
+            try
+            {
+                // 特徵碼搜尋只在第一次或換視窗時做
+                if (memoryLayoutProcessId != process.Id)
+                {
+                    memoryLayout = CgMemoryLayout.Resolve(hProcess);
+                    memoryLayoutProcessId = process.Id;
+                }
+
+                var path = mapFileLocator.GetMapFilePath(process.Id, hProcess, memoryLayout);
+                var mapFile = path == null ? null : new FileInfo(Path.Combine(settings.CgDir, path));
+                if (mapFile == null || !mapFile.Exists)
+                {
+                    throw new Exception("無法讀取地圖檔");
+                }
+
+                var nameBytes = ProcessMemory.ReadBytes(hProcess, memoryLayout.MapNameAddress, 32);
+                var east = ProcessMemory.ReadSingle(hProcess, memoryLayout.EastAddress);
+                var south = ProcessMemory.ReadSingle(hProcess, memoryLayout.SouthAddress);
+
+                return new DetectState
+                {
+                    MapFile = mapFile,
+                    RelativePath = path,
+                    MapName = GameText.Decode(nameBytes), // 遊戲字串固定為 Big5
+                    // 座標為 float, 除以 64 才是格子座標
+                    Player = east.HasValue && south.HasValue ? new Point((int)(east.Value / 64), (int)(south.Value / 64)) : (Point?)null
+                };
+            }
             finally
             {
-                if (hProcess.HasValue)
-                {
-                    CloseHandle(hProcess.Value);
-                }
+                ProcessMemory.Close(hProcess);
             }
         }
 
         /// <summary>
-        /// list box 顏色
+        /// 不選擇視窗: 取 map 資料夾下最後修改的地圖檔
+        /// 多開遊戲時, 最後修改的檔案會在各視窗的地圖之間變動, 所以多開時應選擇特定視窗
+        /// </summary>
+        private DetectState GetLatestMapFileState()
+        {
+            var mapDir = new DirectoryInfo(Path.Combine(settings.CgDir, "map"));
+            var mapFile = mapDir
+                .GetFiles("*.dat", SearchOption.AllDirectories)
+                .OrderByDescending(f => f.LastWriteTime)
+                .FirstOrDefault();
+            if (mapFile == null)
+            {
+                throw new Exception("map 資料夾中找不到地圖檔");
+            }
+
+            return new DetectState
+            {
+                MapFile = mapFile,
+                // 與從遊戲記憶體取得的路徑相同格式: map\...\xxx.dat
+                RelativePath = MapFileLocator.GetRelativeMapPath(mapDir.FullName, mapFile.FullName)
+            };
+        }
+
+        /// <summary>
+        /// 顯示清單: 樓梯在前, 傳送點 (每一格各一筆) 在後.
+        /// 每次偵測 (500ms) 都會呼叫: 內容沒變時不重建; 內容改變 (e.g. 人物移動造成方向改變) 時保留捲動位置,
+        /// 只有換地圖時才回到最上面, 否則使用者往下捲動看清單時會一直被拉回頂端
+        /// </summary>
+        private void ShowStairs(string mapPath, IList<CgStair> cgStairs, IList<CgStair> teleports, Point? player)
+        {
+            var items = new List<object>();
+            if (cgStairs.Count == 0)
+            {
+                // 迷宮裡沒有樓梯通常代表還沒探索到, 有傳送點時仍先提示
+                items.Add(teleports.Count == 0 ? "沒有找到任何樓梯或傳送點" : "沒有找到任何樓梯");
+            }
+            items.AddRange(cgStairs.Concat(teleports).Select(c => new StairListItem
+            {
+                Stair = c,
+                Direction = player.HasValue ? DisplayText.GetDirectionArrow(c.East - player.Value.X, c.South - player.Value.Y) : string.Empty
+            }));
+
+            var sameMap = mapPath == listMapPath;
+            if (sameMap && items.Select(i => i.ToString()).SequenceEqual(listBox1.Items.Cast<object>().Select(i => i.ToString())))
+            {
+                return;
+            }
+
+            var topIndex = listBox1.TopIndex;
+            listBox1.BeginUpdate();
+            try
+            {
+                listBox1.Items.Clear();
+                listBox1.Items.AddRange(items.ToArray());
+                // 換地圖時要明確捲回最上面: 在 BeginUpdate 期間清空再加入, ListBox 不一定會重設捲動位置
+                if (listBox1.Items.Count > 0)
+                {
+                    listBox1.TopIndex = sameMap ? Math.Min(topIndex, listBox1.Items.Count - 1) : 0;
+                }
+                listMapPath = mapPath;
+            }
+            finally
+            {
+                listBox1.EndUpdate();
+            }
+        }
+
+        #endregion
+
+        /// <summary>
+        /// 繪製清單項目: 左側色條 + 淡色底, 座標 / 方向 / 類型分欄顯示
         /// </summary>
         private void ListBox_DrawItem(object sender, DrawItemEventArgs e)
         {
-            e.DrawBackground();
-            if (e.Index == -1)
+            if (e.Index < 0)
             {
                 return;
             }
 
-            Brush itemColor = Brushes.White;
-            if (((ListBox)sender).Items[e.Index].ToString().Contains(Defined.STAIR_TYPE_UP_DISPLAY_TEXT))
+            var g = e.Graphics;
+            var item = ((ListBox)sender).Items[e.Index];
+            using (var surface = new SolidBrush(Theme.Surface))
             {
-                itemColor = Brushes.SpringGreen;
-            }
-            else if (((ListBox)sender).Items[e.Index].ToString().Contains(Defined.STAIR_TYPE_DOWN_DISPLAY_TEXT))
-            {
-                itemColor = Brushes.OrangeRed;
-            }
-            else if (((ListBox)sender).Items[e.Index].ToString().Contains(Defined.STAIR_TYPE_MOVEABLE_DISPLAY_TEXT))
-            {
-                itemColor = Brushes.Silver;
+                g.FillRectangle(surface, e.Bounds);
             }
 
-            e.Graphics.FillRectangle(itemColor, e.Bounds);
-            e.Graphics.DrawString(((ListBox)sender).Items[e.Index].ToString(), Font, Brushes.Black, e.Bounds);
-            e.DrawFocusRectangle();
-        }
-
-        private void Button2_Click(object sender, EventArgs e)
-        {
-            CgListReload(false);
-        }
-
-        private void Button3_Click(object sender, EventArgs e)
-        {
-            var process = (Process)comboBox1.SelectedItem;
-            if (process is null)
+            const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            if (!(item is StairListItem stair))
             {
+                // 一般訊息 (e.g. 沒有找到任何樓梯)
+                TextRenderer.DrawText(g, item.ToString(), Font, e.Bounds, Theme.SubtleText, flags | TextFormatFlags.HorizontalCenter);
                 return;
             }
 
-            ShowWindow(process.MainWindowHandle, 9);
-            SetForegroundWindow(process.MainWindowHandle);
+            // 每列上下留 2px 間隔
+            var row = Rectangle.FromLTRB(e.Bounds.Left + 2, e.Bounds.Top + 2, e.Bounds.Right - 2, e.Bounds.Bottom - 2);
+            var color = Theme.GetStairColor(stair.Stair.Type);
+            using (var tint = new SolidBrush(Theme.GetStairTint(stair.Stair.Type)))
+            using (var bar = new SolidBrush(color))
+            {
+                g.FillRectangle(tint, row);
+                g.FillRectangle(bar, row.Left, row.Top, 4, row.Height);
+            }
+
+            var content = Rectangle.FromLTRB(row.Left + 12, row.Top, row.Right - 10, row.Bottom);
+            TextRenderer.DrawText(g, stair.Coordinate, Font, content, Theme.Text, flags);
+            TextRenderer.DrawText(g, stair.TypeText, boldFont, content, color, flags | TextFormatFlags.Right);
+
+            // 方向箭頭放在類型欄左邊的固定位置
+            var arrowArea = Rectangle.FromLTRB(content.Right - typeColumnWidth - 34, content.Top, content.Right - typeColumnWidth - 8, content.Bottom);
+            TextRenderer.DrawText(g, stair.Direction, boldFont, arrowArea, Theme.Text, flags | TextFormatFlags.HorizontalCenter);
         }
 
+        /// <summary>
+        /// 輸出紀錄: 寫到暫存檔並用記事本開啟
+        /// </summary>
         private void Button4_Click(object sender, EventArgs e)
         {
-            if (!logs.Any())
+            if (logs.Count == 0)
             {
-                MessageBox.Show("沒有任何紀錄", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "沒有任何紀錄", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
             var tmpPath = Path.GetTempFileName();
-            var sb = new StringBuilder();
-
-            foreach (var kv in logs.OrderBy(x => x.Value.DetectTime))
-            {
-                var text = $"{kv.Value.DetectTime:yyyy-MM-dd HH:mm:ss} {kv.Key}";
-                var mapName = kv.Value.MapName;
-                text += $"({mapName})";
-                text += ": ";
-                text += string.Join(" | ", from a in kv.Value.CgStairs
-                                           orderby a.Type
-                                           select $"{a.East}, {a.South} -- {CgStair.Translate(a.Type)}");
-                sb.AppendLine(text);
-            }
-
-            sb.AppendLine();
-            sb.AppendLine();
-            sb.AppendLine("powered by CgStairFinder (https://github.com/WindOfNet/CgStairFinder/releases/latest)");
-            File.WriteAllText(tmpPath, sb.ToString());
+            File.WriteAllText(tmpPath, DisplayText.FormatDetectLogs(logs.Values));
             Process.Start("notepad.exe", tmpPath);
-        }
-
-        private void Main_FormClosing(object sender, FormClosingEventArgs e)
-        {
-            if (logs.Count > 0)
-            {
-                e.Cancel = MessageBox.Show(this, "是否要結束程式？ (紀錄將會清除)", "提示", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.No;
-            }
         }
 
         private void LinkLabel1_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
