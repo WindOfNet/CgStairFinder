@@ -40,7 +40,7 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 1. **有選擇遊戲視窗**：從下拉選單選定的行程（`bluecg` / `bluehd` / `cg`）讀記憶體（`Main.ReadGameState`）
    - 讀取其他行程記憶體的 Win32 API 都集中在 [ProcessMemory.cs](src/CgStairFinder/ProcessMemory.cs)。開啟行程只要求 `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ`
    - 遊戲變數的位址由 [CgMemoryLayout.cs](src/CgStairFinder/CgMemoryLayout.cs) 用**特徵碼 (AOB)** 在遊戲程式碼中搜尋，從存取變數的指令取出位址，每個行程只搜尋一次（約 10ms）
-   - 地圖名稱：bluecg 為 `0x95C870`（字串以 `Encoding.Default` 解碼，也就是系統 ANSI 字碼頁）
+   - 地圖名稱：bluecg 為 `0x95C870`（遊戲字串固定以 **Big5** 解碼，見 [GameText.cs](src/CgStairFinder/GameText.cs)。不能用 `Encoding.Default`：它是系統字碼頁，在非繁體中文的 Windows 上會變成亂碼）
    - 玩家座標：bluecg 為 `0x95C88C`（東）/ `0x95C890`（南），為 float，要除以 64 才是格子座標
    - 目前地圖檔路徑：由三個全域變數組成，bluecg 為 a=`0x92A21C`、b=`0x961F74`、c（地圖編號）=`0x970430`。a 為 0 時是 `map\0\{c}.dat`（一般地圖，例如 `map\0\1500.dat`），否則是 `map\{a}\{b}\{c}.dat`（迷宮，例如 `map\1\3\2855.dat`）。組路徑的邏輯在 [MapFileLocator.cs](src/CgStairFinder/MapFileLocator.cs)
    - 備案：特徵碼找不到時（例如客戶端版本不同），地圖名稱和座標退回上面的固定位址；地圖檔路徑則改為掃描行程中可讀寫的私有記憶體，尋找 `map\...dat` 字串。這個方式可能抓到殘留的舊路徑，只當作備案
@@ -75,7 +75,12 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 - 每次 tick 只用 `CgMapData.Load` 讀一次地圖檔，同一份資料同時給 `CgMapStairFinder.GetStairs` 找樓梯、給 `MiniMapControl.UpdateMap` 畫小地圖。
 - 介面配色集中在 [Theme.cs](src/CgStairFinder/Theme.cs)（淺色風格；樓梯顏色為上樓紅、下樓綠，主視窗清單和小地圖共用）。配色在 `Main.ApplyTheme` 用程式碼套用，`Main.Designer.cs` 只放版面設定，讓 Visual Studio 設計工具仍能開啟。
 - 樓梯類型的顯示文字定義在 [Defined.cs](src/CgStairFinder/Defined.cs)，透過 `StairType` 的 `[Description]` 由 `CgStair.Translate` 取得。主視窗清單的項目是 `StairListItem`，底色直接依 `StairType` 決定。
-- 有兩份 Settings：程式實際使用的是根目錄的 [Settings.settings](src/CgStairFinder/Settings.settings)（類別 `CgStairFinder.Settings`，唯一設定是 user scope 的 `cgDir`，也就是魔力寶貝安裝目錄）。`Properties/Settings.settings` 是空的。
+- 設定檔是 JSON（`CgStairFinder.json`），內容定義在 [AppSettings.cs](src/CgStairFinder/AppSettings.cs)：遊戲目錄 `cgDir`、視窗位置大小、小地圖是否開啟與寬度、最上層顯示。讀寫在 [SettingsStore.cs](src/CgStairFinder/SettingsStore.cs)：
+  - 位置：優先放在 exe 旁邊（可攜式），exe 資料夾不能寫入時改放 `%APPDATA%\CgStairFinder\`；讀取時也依這個順序
+  - 用 .NET 內建的 `DataContractJsonSerializer`（4.6 不能用 `System.Text.Json`，也不想多帶 `Newtonsoft.Json` 的 DLL）。反序列化時不會執行建構式與屬性初始值，**新增欄位的預設值要寫在 `AppSettings.SetDefaults`（`[OnDeserializing]`）**
+  - 先寫暫存檔再取代；檔案損壞時備份成 `.bak` 並使用預設值
+  - 舊版用 .NET ApplicationSettings 存在 `%LOCALAPPDATA%\CgStairFinder\CgStairFinder.exe_*\<版本>\user.config`（位置隨 exe 路徑與版本變動）。新設定檔不存在時，會從最新且有值的 user.config 搬移遊戲目錄
+  - 遊戲目錄在選擇時立即存檔；視窗與小地圖狀態在 `Main.OnFormClosed` 存檔
 - 偵測紀錄（`logs`）以地圖檔的相對路徑（例如 `map\1\3\2855.dat`）為 key，同一張地圖只保留最新一筆。不能只用檔名，因為迷宮和一般地圖可能同檔名。
 - 使用者可能多開遊戲：選擇特定視窗時只讀該行程的資料，不受其他視窗影響；「不選擇視窗」取最後修改的地圖檔，多開時會在各視窗的地圖之間切換，所以多開時按開始偵測會先提醒。
 - 偵測紀錄只存在記憶體中。按「紀錄」按鈕（`Button4_Click`）會寫到暫存檔並用記事本開啟。

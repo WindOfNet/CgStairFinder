@@ -66,6 +66,8 @@ namespace CgStairFinder
 
         readonly IDictionary<string, DetectLog> logs = new Dictionary<string, DetectLog>();
         readonly MapFileLocator mapFileLocator = new MapFileLocator();
+        readonly SettingsStore settingsStore = SettingsStore.CreateDefault();
+        AppSettings settings = new AppSettings();
         const int MINIMAP_MIN_WIDTH = 160;
         readonly MiniMapControl miniMap = new MiniMapControl { Dock = DockStyle.Fill, Visible = false };
         bool miniMapShown;
@@ -103,13 +105,29 @@ namespace CgStairFinder
 
         private void Main_Load(object sender, EventArgs e)
         {
+            settings = settingsStore.Load();
+
             toolTip1.SetToolTip(comboBox1, "多開遊戲時請選擇要偵測的視窗\n「不選擇視窗」會讀取最後更新的地圖檔, 多個視窗同時移動時結果會來回切換");
             SetCgDirDisplayText();
             CgListReload(true);
 
-            // 預設開啟小地圖; 視窗因此變寬, 重新置中
             InitMiniMap();
-            checkBox1.Checked = true;
+            checkBox1.Checked = settings.MiniMapVisible; // 預設開啟
+            TopMost = settings.TopMost;
+            RestoreWindowBounds();
+        }
+
+        /// <summary>
+        /// 還原上次的視窗位置與大小; 沒有紀錄或位置已不在任何螢幕上 (e.g. 拔掉外接螢幕) 時置中顯示
+        /// </summary>
+        private void RestoreWindowBounds()
+        {
+            var saved = settings.Window;
+            if (saved != null && saved.IsVisibleOn(Screen.AllScreens.Select(s => s.WorkingArea)))
+            {
+                Bounds = saved.ToRectangle();
+                return;
+            }
             CenterToScreen();
         }
 
@@ -121,11 +139,25 @@ namespace CgStairFinder
             }
         }
 
+        /// <summary>
+        /// 關閉時記住視窗位置、大小、小地圖與最上層顯示
+        /// </summary>
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            // 最小化時 Bounds 不是實際位置, 改用還原後的位置
+            settings.Window = WindowBounds.From(WindowState == FormWindowState.Normal ? Bounds : RestoreBounds);
+            settings.MiniMapVisible = miniMapShown;
+            settings.MiniMapWidth = miniMapShown ? miniMap.Width : miniMapWidth;
+            settings.TopMost = TopMost;
+            settingsStore.TrySave(settings); // 關閉時存不了也不打擾使用者
+            base.OnFormClosed(e);
+        }
+
         #region 設定 / 視窗清單
 
         private void SetCgDirDisplayText()
         {
-            var cgDir = Settings.Default.cgDir;
+            var cgDir = settings.CgDir;
 
             if (string.IsNullOrEmpty(cgDir))
             {
@@ -139,7 +171,7 @@ namespace CgStairFinder
 
         private void LinkLabel2_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
-            using (var dialog = new FolderBrowserDialog { Description = "選擇魔力寶貝資料夾", SelectedPath = Settings.Default.cgDir })
+            using (var dialog = new FolderBrowserDialog { Description = "選擇魔力寶貝資料夾", SelectedPath = settings.CgDir })
             {
                 // 按取消時不更動原本的設定
                 if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -147,10 +179,14 @@ namespace CgStairFinder
                     return;
                 }
 
-                Settings.Default.cgDir = dialog.SelectedPath;
-                Settings.Default.Save();
+                settings.CgDir = dialog.SelectedPath;
             }
             SetCgDirDisplayText();
+
+            if (!settingsStore.TrySave(settings))
+            {
+                MessageBox.Show(this, "無法儲存設定檔, 下次開啟程式時需要重新選擇魔力寶貝資料夾", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private void CgListReload(bool selectFirstItem)
@@ -204,7 +240,8 @@ namespace CgStairFinder
             // 以目前 (已依 DPI 縮放後) 的大小為準
             sidePanelWidth = ClientSize.Width;
             baseMinimumSize = MinimumSize;
-            miniMapWidth = ClientSize.Height; // 預設接近正方形
+            // 上次的寬度, 沒有紀錄時預設接近正方形
+            miniMapWidth = Math.Max(settings.MiniMapWidth ?? ClientSize.Height, MINIMAP_MIN_WIDTH);
         }
 
         private void CheckBox1_CheckedChanged(object sender, EventArgs e)
@@ -266,7 +303,7 @@ namespace CgStairFinder
                 return;
             }
 
-            var cgDir = Settings.Default.cgDir;
+            var cgDir = settings.CgDir;
             if (string.IsNullOrEmpty(cgDir) ||
                 !Directory.Exists(Path.Combine(cgDir, "map")))
             {
@@ -370,13 +407,13 @@ namespace CgStairFinder
                 }
 
                 var path = mapFileLocator.GetMapFilePath(process.Id, hProcess, memoryLayout);
-                var mapFile = path == null ? null : new FileInfo(Path.Combine(Settings.Default.cgDir, path));
+                var mapFile = path == null ? null : new FileInfo(Path.Combine(settings.CgDir, path));
                 if (mapFile == null || !mapFile.Exists)
                 {
                     throw new Exception("無法讀取地圖檔");
                 }
 
-                var nameBytes = ProcessMemory.ReadBytes(hProcess, memoryLayout.MapNameAddress, 32) ?? new byte[0];
+                var nameBytes = ProcessMemory.ReadBytes(hProcess, memoryLayout.MapNameAddress, 32);
                 var east = ProcessMemory.ReadSingle(hProcess, memoryLayout.EastAddress);
                 var south = ProcessMemory.ReadSingle(hProcess, memoryLayout.SouthAddress);
 
@@ -384,7 +421,7 @@ namespace CgStairFinder
                 {
                     MapFile = mapFile,
                     RelativePath = path,
-                    MapName = Encoding.Default.GetString(nameBytes.TakeWhile(x => x != 0).ToArray()),
+                    MapName = GameText.Decode(nameBytes), // 遊戲字串固定為 Big5
                     // 座標為 float, 除以 64 才是格子座標
                     Player = east.HasValue && south.HasValue ? new Point((int)(east.Value / 64), (int)(south.Value / 64)) : (Point?)null
                 };
@@ -401,7 +438,7 @@ namespace CgStairFinder
         /// </summary>
         private DetectState GetLatestMapFileState()
         {
-            var mapDir = new DirectoryInfo(Path.Combine(Settings.Default.cgDir, "map"));
+            var mapDir = new DirectoryInfo(Path.Combine(settings.CgDir, "map"));
             var mapFile = mapDir
                 .GetFiles("*.dat", SearchOption.AllDirectories)
                 .OrderByDescending(f => f.LastWriteTime)

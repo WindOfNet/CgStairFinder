@@ -68,6 +68,8 @@ namespace CgStairFinder
                 Invalidate();
             };
             ContextMenuStrip = new ContextMenuStrip();
+            // 主視窗的最上層顯示可能由設定還原, 開啟選單時同步勾選狀態
+            ContextMenuStrip.Opening += (s, e) => topMostItem.Checked = FindForm()?.TopMost == true;
             ContextMenuStrip.Items.Add(topMostItem);
             ContextMenuStrip.Items.Add(resetZoomItem);
         }
