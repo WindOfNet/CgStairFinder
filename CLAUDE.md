@@ -29,7 +29,7 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
   - 測試專案是 SDK 風格、target **net48**（MSTest 4 不支援 4.6）。`build.ps1` 傳給整個方案的 4.6 參考組件全域屬性，測試專案用 `TreatAsLocalProperty` 忽略，改用系統的 v4.8 參考組件。因為有 SDK 風格專案，`build.ps1` 會帶 `/restore`。
   - 不要用 `dotnet build` / `dotnet test` 建置：主專案是舊式 csproj，`Main.resx` 含圖示這類非字串資源，.NET (Core) 版 MSBuild 處理不了。`test.ps1` 用 Build Tools 的 MSBuild 建置、`vstest.console.exe` 執行。
   - 整合測試（`TestCategory=Integration`）讀取實際地圖檔，遊戲目錄由環境變數 `CGSTAIRFINDER_CGDIR`（或 `-CgDir`）指定，沒有設定時略過（Inconclusive）。
-  - 主專案以 `InternalsVisibleTo` 開放 internal 給測試。不依賴 UI 的規則（方向箭頭、標題、路徑縮短）在 `DisplayText`，組路徑規則在 `MapFileLocator.BuildMapPath` / `GetRelativeMapPath`，特徵碼比對在 `CgMemoryLayout.FromImage`，測試直接呼叫這些方法。
+  - 主專案以 `InternalsVisibleTo` 開放 internal 給測試。不依賴 UI 的規則（方向箭頭、標題、狀態卡片文字、紀錄格式）在 `DisplayText`，組路徑規則在 `MapFileLocator.BuildMapPath` / `GetRelativeMapPath`，特徵碼比對在 `CgMemoryLayout.FromImage`，測試直接呼叫這些方法。
   - 特徵碼測試（`CgMemoryLayoutTests`）的資料是從執行中的 bluecg 讀出的實際機器碼；更新特徵碼時要一併更新。
 - 沒有 lint 設定。
 
@@ -73,7 +73,14 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 
 - 遊戲執行中會同時寫入地圖檔，讀檔時可能拋出 `IOException` 或 `InvalidDataException`（讀到寫一半的檔案）。`Timer1_Tick` 會刻意吞掉這兩種例外，等下一次 tick 再讀，修改時要保留這個行為。
 - 每次 tick 只用 `CgMapData.Load` 讀一次地圖檔，同一份資料同時給 `CgMapStairFinder.GetStairs` 找樓梯、給 `MiniMapControl.UpdateMap` 畫小地圖。
-- 介面配色集中在 [Theme.cs](src/CgStairFinder/Theme.cs)（淺色風格；樓梯顏色為上樓紅、下樓綠，主視窗清單和小地圖共用）。配色在 `Main.ApplyTheme` 用程式碼套用，`Main.Designer.cs` 只放版面設定，讓 Visual Studio 設計工具仍能開啟。
+- 介面配色集中在 [Theme.cs](src/CgStairFinder/Theme.cs)（接近 Windows 11 Fluent 樣式）：
+  - 淺色 / 深色兩組 `Palette`，目前配色是 `Theme.Current`，右上角按鈕切換（`Main.ThemeButton_Click`），記在設定檔的 `darkMode`。深色模式也會用 DWM 讓標題列變深色（`Theme.ApplyTitleBar`，舊版 Windows 忽略）
+  - 小地圖是固定的深色卡片（`Theme.Map*`），兩種模式共用，切換時不用重建地圖點陣圖
+  - 樓梯顏色為上樓紅、下樓綠、傳送洋紅，主視窗清單和小地圖共用；清單底色 `GetStairTint` 依目前配色混色，深色模式的類型文字用 `GetStairTextColor` 調亮
+  - 圖示用 Windows 內建字型（Windows 11 為 Segoe Fluent Icons，Windows 10 為 Segoe MDL2 Assets，字碼相同，見 `Theme.Glyph*`）；都沒有時按鈕只顯示文字
+- 自繪控制項在 [ModernControls.cs](src/CgStairFinder/ModernControls.cs)：`ModernButton`（圓角扁平按鈕 + 圖示，`Kind` 為 Normal / Primary / Danger / Subtle）、`FlatComboBox`（扁平下拉選單）、`StatusCard`（頂部狀態卡片）。繪製時直接讀 `Theme.Current`，所以 `Main.ApplyTheme` 切換配色後只要重畫。
+  - `FlatComboBox` 必須用 `UserPaint` 完全自行繪製本體；只在 `WM_PAINT` 之後疊畫的話，`DrawToBitmap` 等其他繪製路徑會露出系統樣式
+  - 配色在 `Main.ApplyTheme` 用程式碼套用，`Main.Designer.cs` 只放版面設定，讓 Visual Studio 設計工具仍能開啟
 - 樓梯類型的顯示文字定義在 [Defined.cs](src/CgStairFinder/Defined.cs)，透過 `StairType` 的 `[Description]` 由 `CgStair.Translate` 取得。主視窗清單的項目是 `StairListItem`，底色直接依 `StairType` 決定。
 - 設定檔是 JSON（`CgStairFinder.json`），內容定義在 [AppSettings.cs](src/CgStairFinder/AppSettings.cs)：遊戲目錄 `cgDir`、視窗位置大小、小地圖是否開啟與寬度、最上層顯示。讀寫在 [SettingsStore.cs](src/CgStairFinder/SettingsStore.cs)：
   - 位置：優先放在 exe 旁邊（可攜式），exe 資料夾不能寫入時改放 `%APPDATA%\CgStairFinder\`；讀取時也依這個順序

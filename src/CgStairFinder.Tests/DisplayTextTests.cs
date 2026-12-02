@@ -48,6 +48,19 @@ namespace CgStairFinder.Tests
         }
 
         [TestMethod]
+        public void GetStatusDetail_有座標時顯示座標與地圖檔()
+        {
+            Assert.AreEqual(@"東 25, 南 18 · map\1\3\1399.dat", DisplayText.GetStatusDetail(new System.Drawing.Point(25, 18), @"map\1\3\1399.dat"));
+        }
+
+        [TestMethod]
+        public void GetStatusDetail_沒有座標時只顯示地圖檔()
+        {
+            // 「不選擇視窗」模式讀不到人物座標
+            Assert.AreEqual(@"map\0\1500.dat", DisplayText.GetStatusDetail(null, @"map\0\1500.dat"));
+        }
+
+        [TestMethod]
         public void GetDetectingTitle_有地圖名稱時顯示名稱與檔名()
         {
             Assert.AreEqual("CgStairFinder - 里謝里雅堡 (1500.dat)", DisplayText.GetDetectingTitle("里謝里雅堡", "1500.dat"));

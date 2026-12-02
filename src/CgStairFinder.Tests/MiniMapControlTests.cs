@@ -56,7 +56,7 @@ namespace CgStairFinder.Tests
                 using (var bitmap = Render(control))
                 {
                     Assert.IsTrue(CountPixels(bitmap, Theme.GetStairColor(type)) > 10, "應畫出樓梯顏色的菱形");
-                    Assert.IsTrue(CountPixels(bitmap, Color.White) > 1000, "可通行的格子應為白色");
+                    Assert.IsTrue(CountPixels(bitmap, Theme.MapWalkable) > 1000, "可通行的格子應為地圖的淺色");
                 }
             }
         }
@@ -74,7 +74,7 @@ namespace CgStairFinder.Tests
                 using (var bitmap = Render(control))
                 {
                     // 四個角落是白色的方位文字, 只看中間區域
-                    Assert.AreEqual(0, CountPixels(bitmap, Color.White, new Rectangle(40, 40, 220, 220)), "清除後不應再畫出白色的地圖");
+                    Assert.AreEqual(0, CountPixels(bitmap, Theme.MapWalkable, new Rectangle(40, 40, 220, 220)), "清除後不應再畫出地圖");
                 }
             }
         }

@@ -37,6 +37,9 @@ namespace CgStairFinder
         [DataMember(Name = "topMost", Order = 5)]
         public bool TopMost { get; set; }
 
+        [DataMember(Name = "darkMode", Order = 6)]
+        public bool DarkMode { get; set; }
+
         public AppSettings()
         {
             SetDefaults(default(StreamingContext));
@@ -51,6 +54,7 @@ namespace CgStairFinder
             MiniMapVisible = true;
             MiniMapWidth = null;
             TopMost = false;
+            DarkMode = false;
         }
     }
 

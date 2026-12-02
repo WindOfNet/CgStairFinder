@@ -89,6 +89,9 @@
     <Compile Include="Main.Designer.cs">
       <DependentUpon>Main.cs</DependentUpon>
     </Compile>
+    <Compile Include="ModernControls.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="MiniMapControl.cs">
       <SubType>Component</SubType>
     </Compile>

@@ -72,6 +72,16 @@ namespace CgStairFinder
         }
 
         /// <summary>
+        /// 狀態卡片第二行: 人物座標與地圖檔, e.g. 東 25, 南 18 · map\1\3\1399.dat; 沒有座標時只顯示地圖檔
+        /// </summary>
+        public static string GetStatusDetail(System.Drawing.Point? player, string relativePath)
+        {
+            return player.HasValue
+                ? $"東 {player.Value.X}, 南 {player.Value.Y} · {relativePath}"
+                : relativePath;
+        }
+
+        /// <summary>
         /// 偵測中的視窗標題: 顯示目前地圖, 多開時可分辨每個 CgStairFinder 在偵測哪張地圖
         /// e.g. CgStairFinder - 里謝里雅堡 (1500.dat), 沒有地圖名稱時只顯示檔名
         /// </summary>

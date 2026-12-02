@@ -16,41 +16,69 @@ namespace CgStairFinder
             InitializeComponent();
             windowListTimer = new Timer(components) { Interval = WINDOW_LIST_REFRESH_INTERVAL };
             Text = DisplayText.APP_TITLE;
-            ApplyTheme();
-        }
-
-        /// <summary>
-        /// 套用配色 (寫在程式碼而非 Designer, 讓設計工具維持可開啟)
-        /// </summary>
-        private void ApplyTheme()
-        {
-            BackColor = Theme.Background;
-            ForeColor = Theme.Text;
-            label1.ForeColor = Theme.SubtleText;
-            label2.ForeColor = Theme.SubtleText;
-            listBox1.BackColor = Theme.Surface;
-            Theme.StyleLink(linkLabel1);
-            Theme.StyleLink(linkLabel2);
-            Theme.StyleButton(button3);
-            Theme.StyleButton(button4);
-            SetDetectButtonState(false);
 
             boldFont = new Font(Font, FontStyle.Bold);
             Disposed += (s, e) => boldFont.Dispose();
             // 類型欄寬取最長的類型文字, 讓每列的方向箭頭對齊
             typeColumnWidth = Enum.GetValues(typeof(StairType)).Cast<StairType>()
                 .Max(t => TextRenderer.MeasureText(CgStair.Translate(t), boldFont, Size.Empty, TextFormatFlags.NoPadding).Width);
+
+            button3.IconGlyph = Theme.GlyphSwitchWindow;
+            button4.IconGlyph = Theme.GlyphLog;
+            dirButton.IconGlyph = Theme.GlyphFolder;
+            SetDetectButtonState(false);
+            ApplyTheme();
         }
 
         /// <summary>
-        /// 開始偵測按鈕: 未偵測時為藍色「開始偵測」, 偵測中為紅色「停止偵測」
+        /// 套用目前配色 (淺色 / 深色). 寫在程式碼而非 Designer, 讓設計工具維持可開啟;
+        /// 自繪控制項 (按鈕、下拉選單、狀態卡片、清單) 繪製時直接讀 <see cref="Theme.Current"/>, 這裡只要重畫
+        /// </summary>
+        private void ApplyTheme()
+        {
+            var p = Theme.Current;
+            BackColor = p.Background;
+            ForeColor = p.Text;
+            listPanel.BackColor = p.Border;   // 清單外框
+            listBox1.BackColor = p.Surface;
+            miniMap.BackColor = p.Background;
+            checkBox1.ForeColor = p.Text;
+            linkLabel1.LinkColor = p.Accent;
+            linkLabel1.ActiveLinkColor = p.AccentHover;
+            linkLabel1.VisitedLinkColor = p.Accent;
+            linkLabel1.LinkBehavior = LinkBehavior.HoverUnderline;
+
+            themeButton.IconGlyph = Theme.IsDark ? Theme.GlyphSun : Theme.GlyphMoon;
+            toolTip1.SetToolTip(themeButton, Theme.IsDark ? "切換為淺色模式" : "切換為深色模式");
+            Theme.ApplyTitleBar(this);
+            Invalidate(true); // 連同所有子控制項重畫
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.ApplyTitleBar(this); // 標題列顏色要等視窗建立後才能設定
+        }
+
+        /// <summary>
+        /// 開始偵測按鈕: 未偵測時為藍色「▶ 開始偵測」, 偵測中為紅色「■ 停止偵測」
         /// </summary>
         private void SetDetectButtonState(bool detecting)
         {
             button1.Text = detecting ? "停止偵測" : "開始偵測";
-            Theme.StylePrimaryButton(button1,
-                detecting ? Theme.Danger : Theme.Accent,
-                detecting ? Theme.DangerHover : Theme.AccentHover);
+            button1.IconGlyph = detecting ? Theme.GlyphStop : Theme.GlyphPlay;
+            button1.Kind = detecting ? ButtonKind.Danger : ButtonKind.Primary;
+        }
+
+        /// <summary>
+        /// 切換淺色 / 深色模式, 並立即存檔
+        /// </summary>
+        private void ThemeButton_Click(object sender, EventArgs e)
+        {
+            Theme.SetDark(!Theme.IsDark);
+            settings.DarkMode = Theme.IsDark;
+            ApplyTheme();
+            settingsStore.TrySave(settings);
         }
 
         #region dll import
@@ -79,8 +107,8 @@ namespace CgStairFinder
         int sidePanelWidth;  // 左側控制項區塊的寬度
         int miniMapWidth;    // 小地圖寬度, 隱藏後再顯示時還原
         Size baseMinimumSize; // 不含小地圖時的視窗最小尺寸
-        Font boldFont; // 清單中的樓梯類型文字
-        int typeColumnWidth;
+        readonly Font boldFont; // 清單中的樓梯類型文字
+        readonly int typeColumnWidth;
         CgMemoryLayout memoryLayout;
         int? memoryLayoutProcessId;
 
@@ -111,6 +139,8 @@ namespace CgStairFinder
         private void Main_Load(object sender, EventArgs e)
         {
             settings = settingsStore.Load();
+            Theme.SetDark(settings.DarkMode);
+            ApplyTheme();
 
             toolTip1.SetToolTip(comboBox1, "多開遊戲時請選擇要偵測的視窗\n「不選擇視窗」會讀取最後更新的地圖檔, 多個視窗同時移動時結果會來回切換");
             SetCgDirDisplayText();
@@ -156,6 +186,7 @@ namespace CgStairFinder
             settings.MiniMapVisible = miniMapShown;
             settings.MiniMapWidth = miniMapShown ? miniMap.Width : miniMapWidth;
             settings.TopMost = TopMost;
+            settings.DarkMode = Theme.IsDark;
             settingsStore.TrySave(settings); // 關閉時存不了也不打擾使用者
             base.OnFormClosed(e);
         }
@@ -168,15 +199,16 @@ namespace CgStairFinder
 
             if (string.IsNullOrEmpty(cgDir))
             {
-                linkLabel2.Text = "未設定魔力寶貝目錄";
+                dirButton.Text = "選擇魔力寶貝目錄";
+                toolTip1.SetToolTip(dirButton, "按一下選擇魔力寶貝的安裝資料夾");
                 return;
             }
 
-            linkLabel2.Text = cgDir;
-            toolTip1.SetToolTip(linkLabel2, linkLabel2.Text);
+            dirButton.Text = cgDir;
+            toolTip1.SetToolTip(dirButton, $"遊戲目錄: {cgDir}\n按一下可重新選擇");
         }
 
-        private void LinkLabel2_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
+        private void DirButton_Click(object sender, EventArgs e)
         {
             using (var dialog = new FolderBrowserDialog { Description = "選擇魔力寶貝資料夾", SelectedPath = settings.CgDir })
             {
@@ -364,7 +396,7 @@ namespace CgStairFinder
         {
             timer1.Stop();
             Text = DisplayText.APP_TITLE;
-            label2.ResetText();
+            statusCard.ShowIdle();
             listBox1.Items.Clear();
             listMapPath = null;
             miniMap.ClearMap();
@@ -389,7 +421,9 @@ namespace CgStairFinder
                 var teleports = CgMapStairFinder.GetTeleports(data);
 
                 Text = DisplayText.GetDetectingTitle(state.MapName, state.MapFile.Name);
-                label2.Text = DisplayText.ShortenPath(state.MapFile.FullName);
+                statusCard.ShowDetecting(
+                    string.IsNullOrEmpty(state.MapName) ? state.MapFile.Name : state.MapName,
+                    DisplayText.GetStatusDetail(state.Player, state.RelativePath));
                 UpdateMiniMap(state.MapFile, data, cgStairs, state.Player); // 小地圖自己會標出傳送點
                 ShowStairs(state.RelativePath, cgStairs, teleports, state.Player);
 
@@ -542,8 +576,9 @@ namespace CgStairFinder
             }
 
             var g = e.Graphics;
+            var p = Theme.Current;
             var item = ((ListBox)sender).Items[e.Index];
-            using (var surface = new SolidBrush(Theme.Surface))
+            using (var surface = new SolidBrush(p.Surface))
             {
                 g.FillRectangle(surface, e.Bounds);
             }
@@ -552,7 +587,7 @@ namespace CgStairFinder
             if (!(item is StairListItem stair))
             {
                 // 一般訊息 (e.g. 沒有找到任何樓梯)
-                TextRenderer.DrawText(g, item.ToString(), Font, e.Bounds, Theme.SubtleText, flags | TextFormatFlags.HorizontalCenter);
+                TextRenderer.DrawText(g, item.ToString(), Font, e.Bounds, p.SubtleText, flags | TextFormatFlags.HorizontalCenter);
                 return;
             }
 
@@ -567,12 +602,12 @@ namespace CgStairFinder
             }
 
             var content = Rectangle.FromLTRB(row.Left + 12, row.Top, row.Right - 10, row.Bottom);
-            TextRenderer.DrawText(g, stair.Coordinate, Font, content, Theme.Text, flags);
-            TextRenderer.DrawText(g, stair.TypeText, boldFont, content, color, flags | TextFormatFlags.Right);
+            TextRenderer.DrawText(g, stair.Coordinate, Font, content, p.Text, flags);
+            TextRenderer.DrawText(g, stair.TypeText, boldFont, content, Theme.GetStairTextColor(stair.Stair.Type), flags | TextFormatFlags.Right);
 
             // 方向箭頭放在類型欄左邊的固定位置
             var arrowArea = Rectangle.FromLTRB(content.Right - typeColumnWidth - 34, content.Top, content.Right - typeColumnWidth - 8, content.Bottom);
-            TextRenderer.DrawText(g, stair.Direction, boldFont, arrowArea, Theme.Text, flags | TextFormatFlags.HorizontalCenter);
+            TextRenderer.DrawText(g, stair.Direction, boldFont, arrowArea, p.Text, flags | TextFormatFlags.HorizontalCenter);
         }
 
         /// <summary>

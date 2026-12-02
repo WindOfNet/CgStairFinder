@@ -38,6 +38,7 @@ namespace CgStairFinder.Tests
             MiniMapVisible = false,
             MiniMapWidth = 333,
             TopMost = true,
+            DarkMode = true,
         };
 
         static void AssertSame(AppSettings expected, AppSettings actual)
@@ -47,6 +48,7 @@ namespace CgStairFinder.Tests
             Assert.AreEqual(expected.MiniMapVisible, actual.MiniMapVisible);
             Assert.AreEqual(expected.MiniMapWidth, actual.MiniMapWidth);
             Assert.AreEqual(expected.TopMost, actual.TopMost);
+            Assert.AreEqual(expected.DarkMode, actual.DarkMode);
         }
 
         static void AssertDefaults(AppSettings settings)
@@ -56,6 +58,7 @@ namespace CgStairFinder.Tests
             Assert.IsTrue(settings.MiniMapVisible, "小地圖預設開啟");
             Assert.IsNull(settings.MiniMapWidth);
             Assert.IsFalse(settings.TopMost);
+            Assert.IsFalse(settings.DarkMode, "預設為淺色模式");
             Assert.AreEqual(AppSettings.CURRENT_VERSION, settings.Version);
         }
 

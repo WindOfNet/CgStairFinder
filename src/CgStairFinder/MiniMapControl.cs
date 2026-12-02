@@ -4,28 +4,32 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace CgStairFinder
 {
     /// <summary>
-    /// 簡易小地圖 (仿遊戲內 45 度菱形視角)
-    /// 黑色=未探索 白色=已探索 深灰=牆壁 紅色=上樓 綠色=下樓 洋紅=傳送
+    /// 簡易小地圖 (仿遊戲內 45 度菱形視角), 畫在深色圓角卡片中
+    /// 卡片底色=未探索 淺色=已探索 灰藍=牆壁 紅色=上樓 綠色=下樓 洋紅=傳送 藍點=人物 (顏色見 Theme)
     /// 滑鼠滾輪以游標為中心縮放, 放大後可用左鍵拖曳平移
-    /// 嵌在主視窗右側 (字型沿用主視窗)
+    /// 嵌在主視窗右側 (字型沿用主視窗); 卡片外的底色 (BackColor) 由主視窗依淺色 / 深色模式設定
     /// </summary>
     public class MiniMapControl : Control
     {
-        static readonly Color UnexploredColor = Color.Black;
-        static readonly Color WalkableColor = Color.White;
-        static readonly Color WallColor = Color.FromArgb(80, 80, 80);
+        static readonly Color UnexploredColor = Theme.MapBackground;
+        static readonly Color WalkableColor = Theme.MapWalkable;
+        static readonly Color WallColor = Theme.MapWall;
         static readonly Color UpColor = Theme.StairUp;
         static readonly Color DownColor = Theme.StairDown;
         static readonly Color TeleportColor = Theme.Teleport;
-        static readonly Color PlayerColor = Color.DeepSkyBlue;
+        static readonly Color PlayerColor = Theme.Player;
+        static readonly Color MarkerOutline = Color.FromArgb(15, 18, 24);
 
-        const int MARGIN = 24;
+        const int MARGIN = 24;       // 卡片內緣到地圖的距離 (留給方位文字)
+        const int CARD_INSET = 8;    // 卡片與控制項邊緣的距離 (左側緊貼主視窗的控制項區塊, 已有間距)
+        const int CARD_RADIUS = 8;
         const float MAX_ZOOM = 16f;
         const float ZOOM_STEP = 1.25f; // 滾輪每一格的縮放倍率
 
@@ -44,8 +48,8 @@ namespace CgStairFinder
 
         public MiniMapControl()
         {
-            BackColor = Color.Black;
-            ForeColor = Color.White;
+            BackColor = Theme.Current.Background;
+            ForeColor = Theme.MapText;
             DoubleBuffered = true;
             ResizeRedraw = true;
             // 可取得焦點, 才收得到滑鼠滾輪訊息
@@ -204,8 +208,9 @@ namespace CgStairFinder
                 return;
             }
 
-            // 把視窗中心換算成地圖座標, 限制在地圖範圍內, 再換算回畫面調整平移量
-            var center = new PointF(ClientSize.Width / 2f, ClientSize.Height / 2f);
+            // 把卡片中心換算成地圖座標, 限制在地圖範圍內, 再換算回畫面調整平移量
+            var card = CardBounds;
+            var center = new PointF(card.X + card.Width / 2f, card.Y + card.Height / 2f);
             using (var transform = GetTransform())
             using (var inverse = transform.Clone())
             {
@@ -268,9 +273,15 @@ namespace CgStairFinder
         /// x = (東 + 南) * cw, y = (南 - 東) * ch
         /// 再套用縮放: * zoom + pan
         /// </summary>
+        /// <summary>
+        /// 深色卡片的範圍: 上、右、下留邊, 左側直接接主視窗的控制項區塊
+        /// </summary>
+        Rectangle CardBounds => Rectangle.FromLTRB(0, CARD_INSET, Math.Max(1, ClientSize.Width - CARD_INSET), Math.Max(CARD_INSET + 1, ClientSize.Height - CARD_INSET));
+
         Matrix GetTransform()
         {
-            var area = new RectangleF(MARGIN, MARGIN, ClientSize.Width - MARGIN * 2, ClientSize.Height - MARGIN * 2);
+            var card = CardBounds;
+            var area = new RectangleF(card.X + MARGIN, card.Y + MARGIN, card.Width - MARGIN * 2, card.Height - MARGIN * 2);
             var diagonal = (float)(mapWidth + mapHeight);
             var cw = Math.Max(Math.Min(area.Width / diagonal, area.Height * 2 / diagonal), 0.01f);
             var ch = cw / 2;
@@ -286,37 +297,117 @@ namespace CgStairFinder
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            base.OnPaint(e);
             var g = e.Graphics;
+            g.Clear(BackColor);
+            var card = CardBounds;
+            Theme.FillRounded(g, card, CARD_RADIUS, Theme.MapBackground, Theme.MapBorder);
 
             if (mapBitmap == null)
             {
-                DrawCompass(g);
-                TextRenderer.DrawText(g, "等待偵測...", Font, ClientRectangle, Color.Gray,
+                DrawCompass(g, card);
+                TextRenderer.DrawText(g, "等待偵測...", Font, card, Theme.MapSubtleText,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 return;
             }
 
-            DrawMap(g);
-            // 放大後地圖會蓋到角落, 方位與倍率最後畫
-            DrawCompass(g);
+            // 放大後地圖不能畫出卡片外
+            var clip = g.Clip;
+            using (var cardPath = Theme.RoundedRect(new RectangleF(card.X + 1, card.Y + 1, card.Width - 2, card.Height - 2), CARD_RADIUS))
+            {
+                g.SetClip(cardPath);
+                DrawMap(g);
+            }
+            g.Clip = clip;
+
+            // 放大後地圖會蓋到角落, 方位、倍率、圖例最後畫
+            DrawCompass(g, card);
+            DrawLegend(g, card);
             if (zoom > 1f)
             {
                 var text = $"{zoom * 100:0}%";
                 var size = TextRenderer.MeasureText(g, text, Font, Size.Empty, TextFormatFlags.NoPadding);
-                DrawLabel(g, text, new Point((ClientSize.Width - size.Width) / 2, 4), Color.Silver);
+                DrawLabel(g, text, new Point(card.X + (card.Width - size.Width) / 2, card.Y + 6), Theme.MapSubtleText);
             }
         }
 
         /// <summary>
-        /// 文字加上黑底, 放大後疊在白色地圖上才看得清楚
+        /// 文字加上卡片底色, 放大後疊在淺色地圖上才看得清楚
         /// </summary>
         void DrawLabel(Graphics g, string text, Point location, Color color)
         {
             const TextFormatFlags flags = TextFormatFlags.NoPadding;
             var size = TextRenderer.MeasureText(g, text, Font, Size.Empty, flags);
-            g.FillRectangle(Brushes.Black, location.X - 2, location.Y - 1, size.Width + 4, size.Height + 2);
+            using (var brush = new SolidBrush(Theme.MapBackground))
+            {
+                g.FillRectangle(brush, location.X - 3, location.Y - 2, size.Width + 6, size.Height + 4);
+            }
             TextRenderer.DrawText(g, text, Font, location, color, flags);
+        }
+
+        sealed class LegendItem
+        {
+            public readonly Color Color;
+            public readonly string Text;
+            public readonly bool Round; // true: 圓點 (人物), false: 菱形 (樓梯 / 傳送)
+
+            public LegendItem(Color color, string text, bool round)
+            {
+                Color = color;
+                Text = text;
+                Round = round;
+            }
+        }
+
+        /// <summary>
+        /// 卡片下方中央的圖例: ◆上樓 ◆下樓 ◆傳送 ●人物 (卡片太窄時不顯示, 避免蓋到方位文字)
+        /// </summary>
+        void DrawLegend(Graphics g, Rectangle card)
+        {
+            // .NET 4.6 沒有 ValueTuple, 用小類別表示圖例項目
+            var items = new[]
+            {
+                new LegendItem(UpColor, CgStair.Translate(StairType.Up), false),
+                new LegendItem(DownColor, CgStair.Translate(StairType.Down), false),
+                new LegendItem(TeleportColor, CgStair.Translate(StairType.Teleport), false),
+                new LegendItem(PlayerColor, "人物", true),
+            };
+            const TextFormatFlags flags = TextFormatFlags.NoPadding;
+            const int markerWidth = 12, markerGap = 4, itemGap = 12;
+            var widths = items.Select(i => markerWidth + markerGap + TextRenderer.MeasureText(g, i.Text, Font, Size.Empty, flags).Width).ToList();
+            var total = widths.Sum() + itemGap * (items.Length - 1);
+            if (total + 80 > card.Width) // 左右各留位置給「西」「南」
+            {
+                return;
+            }
+
+            var textHeight = TextRenderer.MeasureText(g, "國", Font, Size.Empty, flags).Height;
+            var x = card.X + (card.Width - total) / 2;
+            var y = card.Bottom - textHeight - 8;
+            using (var back = new SolidBrush(Theme.MapBackground))
+            {
+                g.FillRectangle(back, x - 6, y - 3, total + 12, textHeight + 6);
+            }
+
+            var smoothing = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            for (var i = 0; i < items.Length; i++)
+            {
+                var center = new PointF(x + markerWidth / 2f, y + textHeight / 2f);
+                if (items[i].Round)
+                {
+                    using (var brush = new SolidBrush(items[i].Color))
+                    {
+                        g.FillEllipse(brush, center.X - 4, center.Y - 4, 8, 8);
+                    }
+                }
+                else
+                {
+                    DrawDiamond(g, center, 6, items[i].Color);
+                }
+                TextRenderer.DrawText(g, items[i].Text, Font, new Point(x + markerWidth + markerGap, y), Theme.MapText, flags);
+                x += widths[i] + itemGap;
+            }
+            g.SmoothingMode = smoothing;
         }
 
         void DrawMap(Graphics g)
@@ -330,10 +421,10 @@ namespace CgStairFinder
                 g.DrawImage(mapBitmap, new Rectangle(0, 0, mapWidth, mapHeight), 0, 0, mapWidth, mapHeight, GraphicsUnit.Pixel);
                 g.Restore(state);
 
-                // 地圖外框, 讓未探索 (黑色) 的範圍也看得出來
+                // 地圖外框, 讓未探索 (與卡片同色) 的範圍也看得出來
                 var corners = GetMapCorners();
                 transform.TransformPoints(corners);
-                using (var borderPen = new Pen(Color.FromArgb(60, 60, 60)))
+                using (var borderPen = new Pen(Theme.MapBorder))
                 {
                     g.DrawPolygon(borderPen, corners);
                 }
@@ -365,7 +456,10 @@ namespace CgStairFinder
                     {
                         g.FillEllipse(brush, p.X - r, p.Y - r, r * 2, r * 2);
                     }
-                    g.DrawEllipse(Pens.Black, p.X - r, p.Y - r, r * 2, r * 2);
+                    using (var outline = new Pen(Color.White, 1.5f))
+                    {
+                        g.DrawEllipse(outline, p.X - r, p.Y - r, r * 2, r * 2);
+                    }
                 }
             }
         }
@@ -388,20 +482,20 @@ namespace CgStairFinder
                 new PointF(center.X, center.Y + halfHeight)
             };
             using (var brush = new SolidBrush(color))
+            using (var outline = new Pen(MarkerOutline))
             {
                 g.FillPolygon(brush, points);
+                g.DrawPolygon(outline, points);
             }
-            g.DrawPolygon(Pens.Black, points);
         }
 
-        void DrawCompass(Graphics g)
+        void DrawCompass(Graphics g, Rectangle card)
         {
-            var w = ClientSize.Width;
-            var h = ClientSize.Height;
-            DrawLabel(g, "北", new Point(4, 4), ForeColor);
-            DrawLabel(g, "東", new Point(w - 18, 4), ForeColor);
-            DrawLabel(g, "西", new Point(4, h - 20), ForeColor);
-            DrawLabel(g, "南", new Point(w - 18, h - 20), ForeColor);
+            const int pad = 8;
+            DrawLabel(g, "北", new Point(card.Left + pad, card.Top + pad), Theme.MapText);
+            DrawLabel(g, "東", new Point(card.Right - pad - 14, card.Top + pad), Theme.MapText);
+            DrawLabel(g, "西", new Point(card.Left + pad, card.Bottom - pad - 16), Theme.MapText);
+            DrawLabel(g, "南", new Point(card.Right - pad - 14, card.Bottom - pad - 16), Theme.MapText);
         }
 
         protected override void Dispose(bool disposing)
