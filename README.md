@@ -4,7 +4,7 @@
 
 > **備註**：本工具是基於「水藍魔力」(BlueCG) 開發的。其他伺服器（包含官方）不確定是否支援。
 
-<img src="https://i.imgur.com/v7aw3ry.png" />
+<img src="docs/screenshot.png" alt="CgStairFinder 執行畫面：遊戲視窗、樓梯清單與匯出的紀錄" />
 
 ## 功能
 
