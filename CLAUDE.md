@@ -19,7 +19,19 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 - 新版 Build Tools 不再附 .NET Framework 4.6 目標套件。系統缺少時，`build.ps1` 會自動下載 NuGet 套件 `Microsoft.NETFramework.ReferenceAssemblies.net46` 到 `%LOCALAPPDATA%\CgStairFinder\refasm\`，並傳入 `TargetFrameworkRootPath` / `FrameworkPathOverride`。直接呼叫 MSBuild 時要自己帶這兩個參數。
 - VS Code 偵錯：`.vscode/launch.json` 的「Debug CgStairFinder」（`type: clr`，會先執行 `build-debug` task）。Debug 組態的 `DebugType` 必須維持 `portable`，VS Code 的偵錯器才讀得到符號。
 - [app.manifest](src/CgStairFinder/app.manifest) 設定 `asInvoker`，以一般權限執行即可（開啟遊戲行程只要求查詢 + 讀記憶體權限）。但遊戲若是以系統管理員身分執行，本程式也必須以系統管理員身分執行才開得了它的行程。
-- 專案沒有測試，也沒有 lint 設定。
+- 測試（MSTest，[src/CgStairFinder.Tests](src/CgStairFinder.Tests)）：
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File .vscode/test.ps1                                   # 建置並執行全部測試
+  powershell -NoProfile -ExecutionPolicy Bypass -File .vscode/test.ps1 -CgDir C:\path\to\bluecg           # 含實際地圖檔整合測試
+  powershell -NoProfile -ExecutionPolicy Bypass -File .vscode/test.ps1 -NoBuild -Filter "TestCategory!=Integration"  # 只跑單元測試
+  ```
+  VS Code 可直接執行 `test` task。
+  - 測試專案是 SDK 風格、target **net48**（MSTest 4 不支援 4.6）。`build.ps1` 傳給整個方案的 4.6 參考組件全域屬性，測試專案用 `TreatAsLocalProperty` 忽略，改用系統的 v4.8 參考組件。因為有 SDK 風格專案，`build.ps1` 會帶 `/restore`。
+  - 不要用 `dotnet build` / `dotnet test` 建置：主專案是舊式 csproj，`Main.resx` 含圖示這類非字串資源，.NET (Core) 版 MSBuild 處理不了。`test.ps1` 用 Build Tools 的 MSBuild 建置、`vstest.console.exe` 執行。
+  - 整合測試（`TestCategory=Integration`）讀取實際地圖檔，遊戲目錄由環境變數 `CGSTAIRFINDER_CGDIR`（或 `-CgDir`）指定，沒有設定時略過（Inconclusive）。
+  - 主專案以 `InternalsVisibleTo` 開放 internal 給測試。不依賴 UI 的規則（方向箭頭、標題、路徑縮短）在 `DisplayText`，組路徑規則在 `MapFileLocator.BuildMapPath` / `GetRelativeMapPath`，特徵碼比對在 `CgMemoryLayout.FromImage`，測試直接呼叫這些方法。
+  - 特徵碼測試（`CgMemoryLayoutTests`）的資料是從執行中的 bluecg 讀出的實際機器碼；更新特徵碼時要一併更新。
+- 沒有 lint 設定。
 
 ## 架構
 
@@ -38,7 +50,9 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 找到地圖檔後：
 - [CgMapData.cs](src/CgStairFinder/CgMapData.cs) 讀取整張地圖（地面 / 物件 / 旗標三層）
 - [StairFinder.cs](src/CgStairFinder/StairFinder.cs)（`CgMapStairFinder.GetStairs`）從 `CgMapData` 找出樓梯
-- [MiniMapForm.cs](src/CgStairFinder/MiniMapForm.cs) 繪製 45 度菱形視角的小地圖。每格畫成點陣圖的 1 像素，再用轉換矩陣轉成菱形。支援滑鼠滾輪以游標為中心縮放（1 ~ 16 倍）、放大後左鍵拖曳平移，右鍵選單可重設縮放；換到不同地圖時自動重設
+- [MiniMapControl.cs](src/CgStairFinder/MiniMapControl.cs) 繪製 45 度菱形視角的小地圖。每格畫成點陣圖的 1 像素，再用轉換矩陣轉成菱形。支援滑鼠滾輪以游標為中心縮放（1 ~ 16 倍）、放大後左鍵拖曳平移，右鍵選單可重設縮放；換到不同地圖時自動重設
+  - 小地圖是嵌在主視窗右側的控制項（在 `Main.InitMiniMap` 用程式碼加入，不在 Designer 裡）。左側控制項區塊 `Dock = Left` 固定寬度，小地圖 `Dock = Fill`；「小地圖」勾選框預設勾選，取消時隱藏小地圖並把視窗縮回窄版（`Main.SetMiniMapVisible`）
+  - 右鍵選單的「最上層顯示」作用在整個主視窗
 
 ### 特徵碼 (AOB) 維護
 
@@ -58,8 +72,10 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 ### 需要注意的地方
 
 - 遊戲執行中會同時寫入地圖檔，讀檔時可能拋出 `IOException` 或 `InvalidDataException`（讀到寫一半的檔案）。`Timer1_Tick` 會刻意吞掉這兩種例外，等下一次 tick 再讀，修改時要保留這個行為。
-- 每次 tick 只用 `CgMapData.Load` 讀一次地圖檔，同一份資料同時給 `CgMapStairFinder.GetStairs` 找樓梯、給 `MiniMapForm.UpdateMap` 畫小地圖。
+- 每次 tick 只用 `CgMapData.Load` 讀一次地圖檔，同一份資料同時給 `CgMapStairFinder.GetStairs` 找樓梯、給 `MiniMapControl.UpdateMap` 畫小地圖。
 - 介面配色集中在 [Theme.cs](src/CgStairFinder/Theme.cs)（淺色風格；樓梯顏色為上樓紅、下樓綠，主視窗清單和小地圖共用）。配色在 `Main.ApplyTheme` 用程式碼套用，`Main.Designer.cs` 只放版面設定，讓 Visual Studio 設計工具仍能開啟。
 - 樓梯類型的顯示文字定義在 [Defined.cs](src/CgStairFinder/Defined.cs)，透過 `StairType` 的 `[Description]` 由 `CgStair.Translate` 取得。主視窗清單的項目是 `StairListItem`，底色直接依 `StairType` 決定。
 - 有兩份 Settings：程式實際使用的是根目錄的 [Settings.settings](src/CgStairFinder/Settings.settings)（類別 `CgStairFinder.Settings`，唯一設定是 user scope 的 `cgDir`，也就是魔力寶貝安裝目錄）。`Properties/Settings.settings` 是空的。
-- 偵測紀錄（`logs`）只存在記憶體中。按「紀錄」按鈕（`Button4_Click`）會寫到暫存檔並用記事本開啟。
+- 偵測紀錄（`logs`）以地圖檔的相對路徑（例如 `map\1\3\2855.dat`）為 key，同一張地圖只保留最新一筆。不能只用檔名，因為迷宮和一般地圖可能同檔名。
+- 使用者可能多開遊戲：選擇特定視窗時只讀該行程的資料，不受其他視窗影響；「不選擇視窗」取最後修改的地圖檔，多開時會在各視窗的地圖之間切換，所以多開時按開始偵測會先提醒。
+- 偵測紀錄只存在記憶體中。按「紀錄」按鈕（`Button4_Click`）會寫到暫存檔並用記事本開啟。
