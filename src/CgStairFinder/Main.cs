@@ -15,6 +15,42 @@ namespace CgStairFinder
         public Main()
         {
             InitializeComponent();
+            ApplyTheme();
+        }
+
+        /// <summary>
+        /// 套用配色 (寫在程式碼而非 Designer, 讓設計工具維持可開啟)
+        /// </summary>
+        private void ApplyTheme()
+        {
+            BackColor = Theme.Background;
+            ForeColor = Theme.Text;
+            label1.ForeColor = Theme.SubtleText;
+            label2.ForeColor = Theme.SubtleText;
+            listBox1.BackColor = Theme.Surface;
+            Theme.StyleLink(linkLabel1);
+            Theme.StyleLink(linkLabel2);
+            Theme.StyleButton(button2);
+            Theme.StyleButton(button3);
+            Theme.StyleButton(button4);
+            SetDetectButtonState(false);
+
+            boldFont = new Font(Font, FontStyle.Bold);
+            Disposed += (s, e) => boldFont.Dispose();
+            // 類型欄寬取最長的類型文字, 讓每列的方向箭頭對齊
+            typeColumnWidth = Enum.GetValues(typeof(StairType)).Cast<StairType>()
+                .Max(t => TextRenderer.MeasureText(CgStair.Translate(t), boldFont, Size.Empty, TextFormatFlags.NoPadding).Width);
+        }
+
+        /// <summary>
+        /// 開始偵測按鈕: 未偵測時為藍色「開始偵測」, 偵測中為紅色「停止偵測」
+        /// </summary>
+        private void SetDetectButtonState(bool detecting)
+        {
+            button1.Text = detecting ? "停止偵測" : "開始偵測";
+            Theme.StylePrimaryButton(button1,
+                detecting ? Theme.Danger : Theme.Accent,
+                detecting ? Theme.DangerHover : Theme.AccentHover);
         }
 
         #region dll import
@@ -31,6 +67,8 @@ namespace CgStairFinder
         readonly IDictionary<string, DetectLog> logs = new Dictionary<string, DetectLog>();
         readonly MapFileLocator mapFileLocator = new MapFileLocator();
         MiniMapForm miniMap;
+        Font boldFont; // 清單中的樓梯類型文字
+        int typeColumnWidth;
         CgMemoryLayout memoryLayout;
         int? memoryLayoutProcessId;
 
@@ -50,8 +88,10 @@ namespace CgStairFinder
         private class StairListItem
         {
             public CgStair Stair { get; set; }
-            public string Text { get; set; }
-            public override string ToString() => Text;
+            public string Direction { get; set; } = string.Empty; // 相對玩家的方向箭頭, 沒有座標時為空
+            public string Coordinate => $"東 {Stair.East}, 南 {Stair.South}";
+            public string TypeText => CgStair.Translate(Stair.Type);
+            public override string ToString() => $"{Coordinate} {Direction} -- {TypeText}";
         }
 
         private void Main_Load(object sender, EventArgs e)
@@ -201,7 +241,7 @@ namespace CgStairFinder
         {
             timer1.Interval = 10; // 第一次馬上偵測, 之後在 Timer1_Tick 改回 500ms
             timer1.Start();
-            button1.Text = "停止偵測";
+            SetDetectButtonState(true);
             button2.Enabled = false;
             comboBox1.Enabled = false;
         }
@@ -212,7 +252,7 @@ namespace CgStairFinder
             label2.ResetText();
             listBox1.Items.Clear();
             miniMap?.ClearMap();
-            button1.Text = "開始偵測";
+            SetDetectButtonState(false);
             button2.Enabled = true;
             comboBox1.Enabled = true;
         }
@@ -332,11 +372,10 @@ namespace CgStairFinder
 
                 foreach (var c in cgStairs)
                 {
-                    var direction = player.HasValue ? $" {GetDirectionArrow(c.East - player.Value.X, c.South - player.Value.Y)}" : string.Empty;
                     listBox1.Items.Add(new StairListItem
                     {
                         Stair = c,
-                        Text = $"東{c.East}, 南{c.South}{direction} -- {CgStair.Translate(c.Type)}"
+                        Direction = player.HasValue ? GetDirectionArrow(c.East - player.Value.X, c.South - player.Value.Y) : string.Empty
                     });
                 }
             }
@@ -369,31 +408,47 @@ namespace CgStairFinder
         #endregion
 
         /// <summary>
-        /// list box 顏色: 依樓梯類型決定底色
+        /// 繪製清單項目: 左側色條 + 淡色底, 座標 / 方向 / 類型分欄顯示
         /// </summary>
         private void ListBox_DrawItem(object sender, DrawItemEventArgs e)
         {
-            e.DrawBackground();
-            if (e.Index == -1)
+            if (e.Index < 0)
             {
                 return;
             }
 
+            var g = e.Graphics;
             var item = ((ListBox)sender).Items[e.Index];
-            var itemColor = Brushes.White;
-            if (item is StairListItem stairItem)
+            using (var surface = new SolidBrush(Theme.Surface))
             {
-                switch (stairItem.Stair.Type)
-                {
-                    case StairType.Up: itemColor = Brushes.SpringGreen; break;
-                    case StairType.Down: itemColor = Brushes.OrangeRed; break;
-                    case StairType.Jump: itemColor = Brushes.Silver; break;
-                }
+                g.FillRectangle(surface, e.Bounds);
             }
 
-            e.Graphics.FillRectangle(itemColor, e.Bounds);
-            e.Graphics.DrawString(item.ToString(), Font, Brushes.Black, e.Bounds);
-            e.DrawFocusRectangle();
+            const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            if (!(item is StairListItem stair))
+            {
+                // 一般訊息 (e.g. 沒有找到任何樓梯)
+                TextRenderer.DrawText(g, item.ToString(), Font, e.Bounds, Theme.SubtleText, flags | TextFormatFlags.HorizontalCenter);
+                return;
+            }
+
+            // 每列上下留 2px 間隔
+            var row = Rectangle.FromLTRB(e.Bounds.Left + 2, e.Bounds.Top + 2, e.Bounds.Right - 2, e.Bounds.Bottom - 2);
+            var color = Theme.GetStairColor(stair.Stair.Type);
+            using (var tint = new SolidBrush(Theme.GetStairTint(stair.Stair.Type)))
+            using (var bar = new SolidBrush(color))
+            {
+                g.FillRectangle(tint, row);
+                g.FillRectangle(bar, row.Left, row.Top, 4, row.Height);
+            }
+
+            var content = Rectangle.FromLTRB(row.Left + 12, row.Top, row.Right - 10, row.Bottom);
+            TextRenderer.DrawText(g, stair.Coordinate, Font, content, Theme.Text, flags);
+            TextRenderer.DrawText(g, stair.TypeText, boldFont, content, color, flags | TextFormatFlags.Right);
+
+            // 方向箭頭放在類型欄左邊的固定位置
+            var arrowArea = Rectangle.FromLTRB(content.Right - typeColumnWidth - 34, content.Top, content.Right - typeColumnWidth - 8, content.Bottom);
+            TextRenderer.DrawText(g, stair.Direction, boldFont, arrowArea, Theme.Text, flags | TextFormatFlags.HorizontalCenter);
         }
 
         /// <summary>

@@ -19,8 +19,8 @@ namespace CgStairFinder
         static readonly Color UnexploredColor = Color.Black;
         static readonly Color WalkableColor = Color.White;
         static readonly Color WallColor = Color.FromArgb(80, 80, 80);
-        static readonly Color UpColor = Color.Red;
-        static readonly Color DownColor = Color.LimeGreen;
+        static readonly Color UpColor = Theme.StairUp;
+        static readonly Color DownColor = Theme.StairDown;
         static readonly Color TeleportColor = Color.Magenta;
         static readonly Color PlayerColor = Color.DeepSkyBlue;
 
