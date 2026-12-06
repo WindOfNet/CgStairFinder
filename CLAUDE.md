@@ -50,7 +50,7 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 找到地圖檔後：
 - [CgMapData.cs](src/CgStairFinder/CgMapData.cs) 讀取整張地圖（地面 / 物件 / 旗標三層）
 - [StairFinder.cs](src/CgStairFinder/StairFinder.cs)（`CgMapStairFinder.GetStairs`）從 `CgMapData` 找出樓梯；`GetTeleports` 找出傳送點（每一格各一筆，判斷規則同小地圖的 `GetCellType`）。傳送點以 `StairType.Teleport` 表示，清單與紀錄都排在樓梯後面
-- [MiniMapControl.cs](src/CgStairFinder/MiniMapControl.cs) 繪製 45 度菱形視角的小地圖。每格畫成點陣圖的 1 像素，再用轉換矩陣轉成菱形。支援滑鼠滾輪以游標為中心縮放（1 ~ 16 倍）、放大後左鍵拖曳平移，右鍵選單可重設縮放；換到不同地圖時自動重設
+- [MiniMapControl.cs](src/CgStairFinder/MiniMapControl.cs) 繪製 45 度菱形視角的小地圖。每格畫成點陣圖的 1 像素，再用轉換矩陣轉成菱形。支援滑鼠滾輪以游標為中心縮放（1 ~ 16 倍）、放大後左鍵拖曳平移，卡片上方的「重設縮放」按鈕（右鍵選單也有）回到 100%；換地圖或停止偵測時維持目前的縮放倍率，不自動重設（換地圖時只把平移量限制在新地圖範圍內）
   - 小地圖是嵌在主視窗右側的控制項（在 `Main.InitMiniMap` 用程式碼加入，不在 Designer 裡）。左側控制項區塊 `Dock = Left` 固定寬度，小地圖 `Dock = Fill`；「小地圖」勾選框預設勾選，取消時隱藏小地圖並把視窗縮回窄版（`Main.SetMiniMapVisible`）
   - 右鍵選單的「最上層顯示」作用在整個主視窗：小地圖只發出 `TopMostToggleRequested` 事件，由主視窗切換
 

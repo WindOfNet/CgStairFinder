@@ -13,7 +13,8 @@ namespace CgStairFinder
     /// <summary>
     /// 簡易小地圖 (仿遊戲內 45 度菱形視角), 畫在深色圓角卡片中
     /// 卡片底色=未探索 淺色=已探索 灰藍=牆壁 紅色=上樓 綠色=下樓 洋紅=傳送 藍點=人物 (顏色見 Theme)
-    /// 滑鼠滾輪以游標為中心縮放, 放大後可用左鍵拖曳平移
+    /// 滑鼠滾輪以游標為中心縮放, 放大後可用左鍵拖曳平移, 卡片上方的「重設縮放」按鈕回到 100%
+    /// 換地圖時維持目前的縮放倍率 (不自動重設)
     /// 嵌在主視窗右側 (字型沿用主視窗); 卡片外的底色 (BackColor) 由主視窗依淺色 / 深色模式設定
     /// </summary>
     public class MiniMapControl : Control
@@ -32,10 +33,10 @@ namespace CgStairFinder
         const int CARD_RADIUS = 8;
         const float MAX_ZOOM = 16f;
         const float ZOOM_STEP = 1.25f; // 滾輪每一格的縮放倍率
+        const string RESET_BUTTON_TEXT = "重設縮放";
 
         Bitmap mapBitmap;
         int mapWidth, mapHeight;
-        string mapPath; // 換到不同地圖時才重設縮放 (探索時遊戲會一直重寫同一個檔案)
         IList<CgStair> stairs = new List<CgStair>();
         IList<Point> teleports = new List<Point>();
         Point? player;
@@ -45,6 +46,10 @@ namespace CgStairFinder
         PointF pan;
         Point? dragStart;
         PointF dragStartPan;
+
+        // 「重設縮放」按鈕直接畫在卡片上 (卡片固定深色, 不用跟隨主視窗配色的 ModernButton)
+        bool resetButtonHover;
+        bool resetButtonPressed;
 
         /// <summary>右鍵選單按下「最上層顯示」, 由主視窗切換 (與標題列旁的圖釘按鈕同一個設定)</summary>
         public event EventHandler TopMostToggleRequested;
@@ -61,12 +66,8 @@ namespace CgStairFinder
             // 小地圖已嵌在主視窗, 最上層顯示作用在整個主視窗; 交給主視窗切換, 圖釘按鈕的狀態才會同步
             var topMostItem = new ToolStripMenuItem("最上層顯示");
             topMostItem.Click += (s, e) => TopMostToggleRequested?.Invoke(this, EventArgs.Empty);
-            var resetZoomItem = new ToolStripMenuItem("重設縮放");
-            resetZoomItem.Click += (s, e) =>
-            {
-                ResetZoom();
-                Invalidate();
-            };
+            var resetZoomItem = new ToolStripMenuItem(RESET_BUTTON_TEXT);
+            resetZoomItem.Click += (s, e) => ResetZoom();
             ContextMenuStrip = new ContextMenuStrip();
             // 主視窗的最上層顯示可能由設定還原, 開啟選單時同步勾選狀態
             ContextMenuStrip.Opening += (s, e) => topMostItem.Checked = FindForm()?.TopMost == true;
@@ -85,38 +86,75 @@ namespace CgStairFinder
             mapWidth = data.Width;
             mapHeight = data.Height;
 
-            if (mapFile.FullName != mapPath)
+            // 換地圖時維持目前的縮放倍率, 只把平移量限制在新地圖的範圍內 (地圖大小可能不同)
+            if (!dragStart.HasValue)
             {
-                mapPath = mapFile.FullName;
-                ResetZoom();
+                ClampPan();
             }
 
             stairs = cgStairs ?? new List<CgStair>();
             player = playerPosition;
+            UpdateCursor();
             Invalidate();
         }
 
+        /// <summary>
+        /// 停止偵測時清除地圖; 縮放倍率保留, 下次開始偵測時沿用
+        /// </summary>
         public void ClearMap()
         {
             mapBitmap?.Dispose();
             mapBitmap = null;
-            mapPath = null;
             stairs = new List<CgStair>();
             teleports = new List<Point>();
             player = null;
-            ResetZoom();
+            dragStart = null;
+            resetButtonHover = resetButtonPressed = false;
+            UpdateCursor();
             Invalidate();
         }
 
         #region 縮放 / 平移
 
+        /// <summary>
+        /// 重設縮放 (回到 100%, 完整顯示整張地圖)
+        /// </summary>
         void ResetZoom()
         {
             zoom = 1f;
             pan = PointF.Empty;
             dragStart = null;
-            Cursor = Cursors.Default;
+            UpdateCursor();
+            Invalidate();
         }
+
+        /// <summary>
+        /// 游標: 「重設縮放」按鈕上為手形, 放大後可拖曳時為移動, 其他為預設
+        /// </summary>
+        void UpdateCursor()
+        {
+            var location = PointToClient(MousePosition);
+            Cursor = IsOverResetButton(location) ? Cursors.Hand
+                   : mapBitmap != null && zoom > 1f ? Cursors.SizeAll
+                   : Cursors.Default;
+        }
+
+        /// <summary>
+        /// 「重設縮放」按鈕的範圍: 卡片上方中央 (有地圖時才顯示)
+        /// </summary>
+        Rectangle ResetButtonBounds
+        {
+            get
+            {
+                var card = CardBounds;
+                var size = TextRenderer.MeasureText(RESET_BUTTON_TEXT, Font, Size.Empty, TextFormatFlags.NoPadding);
+                var width = size.Width + 16;
+                var height = size.Height + 8;
+                return new Rectangle(card.X + (card.Width - width) / 2, card.Y + 6, width, height);
+            }
+        }
+
+        bool IsOverResetButton(Point location) => mapBitmap != null && ResetButtonBounds.Contains(location);
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
@@ -139,7 +177,7 @@ namespace CgStairFinder
                 e.Y - (e.Y - pan.Y) * newZoom / zoom);
             zoom = newZoom;
             ClampPan();
-            Cursor = zoom > 1f ? Cursors.SizeAll : Cursors.Default;
+            UpdateCursor();
             Invalidate();
         }
 
@@ -160,7 +198,17 @@ namespace CgStairFinder
         {
             base.OnMouseDown(e);
             Focus();
-            if (e.Button == MouseButtons.Left && zoom > 1f)
+            if (e.Button != MouseButtons.Left)
+            {
+                return;
+            }
+
+            if (IsOverResetButton(e.Location))
+            {
+                resetButtonPressed = true;
+                Invalidate(ResetButtonBounds);
+            }
+            else if (mapBitmap != null && zoom > 1f)
             {
                 dragStart = e.Location;
                 dragStartPan = pan;
@@ -175,15 +223,46 @@ namespace CgStairFinder
                 pan = new PointF(dragStartPan.X + e.X - dragStart.Value.X, dragStartPan.Y + e.Y - dragStart.Value.Y);
                 ClampPan();
                 Invalidate();
+                return;
             }
+
+            var hover = IsOverResetButton(e.Location);
+            if (hover != resetButtonHover)
+            {
+                resetButtonHover = hover;
+                Invalidate(ResetButtonBounds);
+            }
+            UpdateCursor();
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (e.Button == MouseButtons.Left)
+            if (e.Button != MouseButtons.Left)
             {
-                dragStart = null;
+                return;
+            }
+
+            dragStart = null;
+            if (resetButtonPressed)
+            {
+                resetButtonPressed = false;
+                Invalidate(ResetButtonBounds);
+                // 和一般按鈕一樣, 在按鈕上放開才算按下
+                if (IsOverResetButton(e.Location))
+                {
+                    ResetZoom();
+                }
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (resetButtonHover)
+            {
+                resetButtonHover = false;
+                Invalidate(ResetButtonBounds);
             }
         }
 
@@ -315,15 +394,29 @@ namespace CgStairFinder
             }
             g.Clip = clip;
 
-            // 放大後地圖會蓋到角落, 方位、倍率、圖例最後畫
+            // 放大後地圖會蓋到角落, 方位、按鈕、倍率、圖例最後畫
             DrawCompass(g, card);
             DrawLegend(g, card);
+            var button = ResetButtonBounds;
+            DrawResetButton(g, button);
             if (zoom > 1f)
             {
                 var text = $"{zoom * 100:0}%";
                 var size = TextRenderer.MeasureText(g, text, Font, Size.Empty, TextFormatFlags.NoPadding);
-                DrawLabel(g, text, new Point(card.X + (card.Width - size.Width) / 2, card.Y + 6), Theme.MapSubtleText);
+                DrawLabel(g, text, new Point(card.X + (card.Width - size.Width) / 2, button.Bottom + 6), Theme.MapSubtleText);
             }
+        }
+
+        /// <summary>
+        /// 「重設縮放」按鈕: 深色卡片上的圓角按鈕, 已是 100% 時文字變淡
+        /// </summary>
+        void DrawResetButton(Graphics g, Rectangle bounds)
+        {
+            var ratio = resetButtonPressed ? 0.06f : resetButtonHover ? 0.2f : 0.12f;
+            var back = Theme.Blend(Theme.MapBackground, Theme.MapText, ratio);
+            Theme.FillRounded(g, bounds, 5, back, Theme.MapBorder);
+            TextRenderer.DrawText(g, RESET_BUTTON_TEXT, Font, bounds, zoom > 1f ? Theme.MapText : Theme.MapSubtleText,
+                TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         }
 
         /// <summary>
