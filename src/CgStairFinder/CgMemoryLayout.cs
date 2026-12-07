@@ -34,6 +34,9 @@ namespace CgStairFinder
         /// <summary>地圖編號 (int)</summary>
         public long? MapIdAddress { get; private set; }
 
+        /// <summary>地圖物件表 (NPC / 玩家 / 道具 / 寶箱), 格式見 <see cref="MapObjectReader"/></summary>
+        public long ObjectTableAddress { get; private set; } = 0x5991F8;
+
         /// <summary>三個值的位址都找到了, 可以直接組出地圖檔路徑</summary>
         public bool HasMapFileAddresses => MapFloorAddress.HasValue && MapSubAddress.HasValue && MapIdAddress.HasValue;
 
@@ -66,6 +69,14 @@ namespace CgStairFinder
         /// </summary>
         static readonly Signature mapNameSignature = new Signature(
             "83 F9 18 77 ?? 8D 7C 24 ?? 83 C9 FF F2 AE F7 D1 2B F9 8B D1 8B F7 BF ?? ?? ?? ?? C1 E9 02 F3 A5", 23);
+
+        /// <summary>
+        /// 建構物件表 (每筆 0x13C bytes, 共 1000 筆) 的 eh vector constructor iterator 呼叫:
+        ///   push dtor / push ctor / push 3E8 / push 13C / push [table] / call ...
+        /// 筆數與大小也寫在特徵碼裡: 改版後結構大小改變時找不到, 才不會用錯誤的偏移讀取
+        /// </summary>
+        static readonly Signature objectTableSignature = new Signature(
+            "68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 68 E8 03 00 00 68 3C 01 00 00 68 ?? ?? ?? ?? E8", 21);
 
         #endregion
 
@@ -112,6 +123,12 @@ namespace CgStairFinder
             if (name != null && name.All(IsInImage))
             {
                 layout.MapNameAddress = name[0];
+            }
+
+            var objectTable = objectTableSignature.Find(image);
+            if (objectTable != null && objectTable.All(IsInImage))
+            {
+                layout.ObjectTableAddress = objectTable[0];
             }
 
             return layout;

@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.IO;
 using System.Text;
@@ -39,6 +41,7 @@ namespace CgStairFinder.Tests
             MiniMapWidth = 333,
             TopMost = true,
             DarkMode = true,
+            HiddenMapObjects = new List<string> { "Pet", "Player" },
         };
 
         static void AssertSame(AppSettings expected, AppSettings actual)
@@ -49,6 +52,7 @@ namespace CgStairFinder.Tests
             Assert.AreEqual(expected.MiniMapWidth, actual.MiniMapWidth);
             Assert.AreEqual(expected.TopMost, actual.TopMost);
             Assert.AreEqual(expected.DarkMode, actual.DarkMode);
+            CollectionAssert.AreEqual(expected.HiddenMapObjects, actual.HiddenMapObjects);
         }
 
         static void AssertDefaults(AppSettings settings)
@@ -59,6 +63,7 @@ namespace CgStairFinder.Tests
             Assert.IsNull(settings.MiniMapWidth);
             Assert.IsFalse(settings.TopMost);
             Assert.IsFalse(settings.DarkMode, "預設為淺色模式");
+            Assert.AreEqual(0, settings.HiddenMapObjects.Count, "地圖物件預設全部顯示");
             Assert.AreEqual(AppSettings.CURRENT_VERSION, settings.Version);
         }
 
@@ -258,5 +263,17 @@ namespace CgStairFinder.Tests
         }
 
         #endregion
+
+        [TestMethod]
+        public void HiddenMapObjectTypes_存成名稱_不認得的名稱忽略()
+        {
+            var settings = new AppSettings();
+            settings.SetHiddenMapObjectTypes(new[] { MapObjectType.Pet, MapObjectType.Npc, MapObjectType.Pet });
+
+            CollectionAssert.AreEqual(new List<string> { "Npc", "Pet" }, settings.HiddenMapObjects);
+
+            settings.HiddenMapObjects = new List<string> { "Pet", "Dragon", "99", "Item" };
+            CollectionAssert.AreEqual(new[] { MapObjectType.Pet, MapObjectType.Item }, settings.GetHiddenMapObjectTypes().ToArray());
+        }
     }
 }

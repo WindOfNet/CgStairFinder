@@ -83,6 +83,7 @@
     <Compile Include="GameText.cs" />
     <Compile Include="GameWindowList.cs" />
     <Compile Include="MapFileLocator.cs" />
+    <Compile Include="MapObjects.cs" />
     <Compile Include="Main.cs">
       <SubType>Form</SubType>
     </Compile>

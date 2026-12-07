@@ -87,6 +87,26 @@ namespace CgStairFinder
         public static readonly Color MapSubtleText = Color.FromArgb(128, 137, 152);
         public static readonly Color Player = Color.FromArgb(56, 189, 248);
 
+        // 地圖物件: NPC 橘 / 其他玩家 紫 / 寵物 青綠 / 道具 (寶箱) 黃 / 其他 灰
+        // 避開樓梯 (紅 / 綠)、傳送 (洋紅)、自己 (天藍) 的顏色
+        public static readonly Color ObjectNpc = Color.FromArgb(249, 115, 22);
+        public static readonly Color ObjectPlayer = Color.FromArgb(167, 139, 250);
+        public static readonly Color ObjectPet = Color.FromArgb(45, 212, 191);
+        public static readonly Color ObjectItem = Color.FromArgb(250, 204, 21);
+        public static readonly Color ObjectOther = Color.FromArgb(160, 160, 160);
+
+        public static Color GetObjectColor(MapObjectType type)
+        {
+            switch (type)
+            {
+                case MapObjectType.Npc: return ObjectNpc;
+                case MapObjectType.Player: return ObjectPlayer;
+                case MapObjectType.Pet: return ObjectPet;
+                case MapObjectType.Item: return ObjectItem;
+                default: return ObjectOther;
+            }
+        }
+
         #endregion
 
         #region 樓梯

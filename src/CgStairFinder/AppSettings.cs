@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -40,6 +41,28 @@ namespace CgStairFinder
         [DataMember(Name = "darkMode", Order = 6)]
         public bool DarkMode { get; set; }
 
+        /// <summary>小地圖上不顯示的地圖物件種類 (存 <see cref="MapObjectType"/> 的名稱, e.g. "Pet")</summary>
+        [DataMember(Name = "hiddenMapObjects", Order = 7)]
+        public List<string> HiddenMapObjects { get; set; }
+
+        /// <summary>
+        /// 不顯示的地圖物件種類; 不認得的名稱 (e.g. 之後版本才有的種類) 忽略
+        /// </summary>
+        public IList<MapObjectType> GetHiddenMapObjectTypes()
+        {
+            return (HiddenMapObjects ?? new List<string>())
+                .Select(name => Enum.TryParse(name, out MapObjectType type) && Enum.IsDefined(typeof(MapObjectType), type) ? (MapObjectType?)type : null)
+                .Where(t => t.HasValue)
+                .Select(t => t.Value)
+                .Distinct()
+                .ToList();
+        }
+
+        public void SetHiddenMapObjectTypes(IEnumerable<MapObjectType> types)
+        {
+            HiddenMapObjects = types.Distinct().OrderBy(t => t).Select(t => t.ToString()).ToList();
+        }
+
         public AppSettings()
         {
             SetDefaults(default(StreamingContext));
@@ -55,6 +78,7 @@ namespace CgStairFinder
             MiniMapWidth = null;
             TopMost = false;
             DarkMode = false;
+            HiddenMapObjects = new List<string>();
         }
     }
 

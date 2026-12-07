@@ -29,7 +29,7 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
   - 測試專案是 SDK 風格、target **net48**（MSTest 4 不支援 4.6）。`build.ps1` 傳給整個方案的 4.6 參考組件全域屬性，測試專案用 `TreatAsLocalProperty` 忽略，改用系統的 v4.8 參考組件。因為有 SDK 風格專案，`build.ps1` 會帶 `/restore`。
   - 不要用 `dotnet build` / `dotnet test` 建置：主專案是舊式 csproj，`Main.resx` 含圖示這類非字串資源，.NET (Core) 版 MSBuild 處理不了。`test.ps1` 用 Build Tools 的 MSBuild 建置、`vstest.console.exe` 執行。
   - 整合測試（`TestCategory=Integration`）讀取實際地圖檔，遊戲目錄由環境變數 `CGSTAIRFINDER_CGDIR`（或 `-CgDir`）指定，沒有設定時略過（Inconclusive）。
-  - 主專案以 `InternalsVisibleTo` 開放 internal 給測試。不依賴 UI 的規則（方向箭頭、標題、狀態卡片文字、紀錄格式）在 `DisplayText`，組路徑規則在 `MapFileLocator.BuildMapPath` / `GetRelativeMapPath`，特徵碼比對在 `CgMemoryLayout.FromImage`，測試直接呼叫這些方法。
+  - 主專案以 `InternalsVisibleTo` 開放 internal 給測試。不依賴 UI 的規則（方向箭頭、標題、狀態卡片文字、紀錄格式）在 `DisplayText`，組路徑規則在 `MapFileLocator.BuildMapPath` / `GetRelativeMapPath`，特徵碼比對在 `CgMemoryLayout.FromImage`，物件表解析在 `MapObjectReader.GetObjectAddress` / `Parse`，測試直接呼叫這些方法。
   - 特徵碼測試（`CgMemoryLayoutTests`）的資料是從執行中的 bluecg 讀出的實際機器碼；更新特徵碼時要一併更新。
 - 沒有 lint 設定。
 
@@ -45,6 +45,7 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
    - 目前地圖檔路徑：由三個全域變數組成，bluecg 為 a=`0x92A21C`、b=`0x961F74`、c（地圖編號）=`0x970430`。a 為 0 時是 `map\0\{c}.dat`（一般地圖，例如 `map\0\1500.dat`），否則是 `map\{a}\{b}\{c}.dat`（迷宮，例如 `map\1\3\2855.dat`）。組路徑的邏輯在 [MapFileLocator.cs](src/CgStairFinder/MapFileLocator.cs)
    - 備案：特徵碼找不到時（例如客戶端版本不同），地圖名稱和座標退回上面的固定位址；地圖檔路徑則改為掃描行程中可讀寫的私有記憶體，尋找 `map\...dat` 字串。這個方式可能抓到殘留的舊路徑，只當作備案
    - 遊戲是 32 位元行程，exe 沒有啟用 ASLR，固定載入在 `0x400000`
+   - 地圖物件（NPC / 其他玩家 / 寵物 / 道具 / 寶箱）：不在地圖檔裡，由 [MapObjects.cs](src/CgStairFinder/MapObjects.cs) 的 `MapObjectReader` 從遊戲的物件表讀取（bluecg 為 `0x5991F8`，每筆 0x13C、共 1000 筆，欄位見該類別的註解，調查過程見 [docs/object-detection-research.md](docs/object-detection-research.md)）。只在小地圖顯示（不進清單與紀錄），小地圖關閉時不讀取。伺服器只送玩家附近的物件；自己的角色不在物件表裡
 2. **不選擇視窗**：直接取 `<cgDir>\map` 底下最後修改的 `.dat` 檔（`Main.GetLatestMapFileState`）
 
 找到地圖檔後：
@@ -52,6 +53,8 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 - [StairFinder.cs](src/CgStairFinder/StairFinder.cs)（`CgMapStairFinder.GetStairs`）從 `CgMapData` 找出樓梯；`GetTeleports` 找出傳送點（每一格各一筆，判斷規則同小地圖的 `GetCellType`）。傳送點以 `StairType.Teleport` 表示，清單與紀錄都排在樓梯後面
 - [MiniMapControl.cs](src/CgStairFinder/MiniMapControl.cs) 繪製 45 度菱形視角的小地圖。每格畫成點陣圖的 1 像素，再用轉換矩陣轉成菱形。支援滑鼠滾輪以游標為中心縮放（1 ~ 16 倍）、放大後左鍵拖曳平移，卡片上方的「重設縮放」按鈕（右鍵選單也有）回到 100%；換地圖或停止偵測時維持目前的縮放倍率，不自動重設（換地圖時只把平移量限制在新地圖範圍內）
   - 小地圖是嵌在主視窗右側的控制項（在 `Main.InitMiniMap` 用程式碼加入，不在 Designer 裡）。左側控制項區塊 `Dock = Left` 固定寬度，小地圖 `Dock = Fill`；「小地圖」勾選框預設勾選，取消時隱藏小地圖並把視窗縮回窄版（`Main.SetMiniMapVisible`）
+  - 地圖物件畫成依種類上色的圓點（`Theme.GetObjectColor`）加名稱小字；名稱重疊時依優先順序（道具 > NPC > 玩家 > 寵物）略過，也不會蓋住自己的位置（`MiniMapControl.DrawObjectLabels`）
+  - 點圖例中的物件種類（NPC / 玩家 / 寵物 / 道具）切換顯示（`MiniMapControl.ToggleObjectType`，圖例的點擊範圍在繪製時記錄）；樓梯、傳送點、自己一律顯示。只有讀取了物件（有選擇遊戲視窗）時才列出這列圖例。隱藏的種類記在設定檔的 `hiddenMapObjects`（存列舉名稱），切換時立即存檔
   - 右鍵選單的「最上層顯示」作用在整個主視窗：小地圖只發出 `TopMostToggleRequested` 事件，由主視窗切換
 
 ### 特徵碼 (AOB) 維護
@@ -82,7 +85,7 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
   - `FlatComboBox` 必須用 `UserPaint` 完全自行繪製本體；只在 `WM_PAINT` 之後疊畫的話，`DrawToBitmap` 等其他繪製路徑會露出系統樣式
   - 配色在 `Main.ApplyTheme` 用程式碼套用，`Main.Designer.cs` 只放版面設定，讓 Visual Studio 設計工具仍能開啟
 - 樓梯類型的顯示文字定義在 [Defined.cs](src/CgStairFinder/Defined.cs)，透過 `StairType` 的 `[Description]` 由 `CgStair.Translate` 取得。主視窗清單的項目是 `StairListItem`，底色直接依 `StairType` 決定。
-- 設定檔是 JSON（`CgStairFinder.json`），內容定義在 [AppSettings.cs](src/CgStairFinder/AppSettings.cs)：遊戲目錄 `cgDir`、視窗位置大小、小地圖是否開啟與寬度、最上層顯示。讀寫在 [SettingsStore.cs](src/CgStairFinder/SettingsStore.cs)：
+- 設定檔是 JSON（`CgStairFinder.json`），內容定義在 [AppSettings.cs](src/CgStairFinder/AppSettings.cs)：遊戲目錄 `cgDir`、視窗位置大小、小地圖是否開啟與寬度、最上層顯示、小地圖不顯示的物件種類。讀寫在 [SettingsStore.cs](src/CgStairFinder/SettingsStore.cs)：
   - 位置：優先放在 exe 旁邊（可攜式），exe 資料夾不能寫入時改放 `%APPDATA%\CgStairFinder\`；讀取時也依這個順序
   - 用 .NET 內建的 `DataContractJsonSerializer`（4.6 不能用 `System.Text.Json`，也不想多帶 `Newtonsoft.Json` 的 DLL）。反序列化時不會執行建構式與屬性初始值，**新增欄位的預設值要寫在 `AppSettings.SetDefaults`（`[OnDeserializing]`）**
   - 先寫暫存檔再取代；檔案損壞時備份成 `.bak` 並使用預設值

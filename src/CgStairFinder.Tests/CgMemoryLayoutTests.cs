@@ -24,6 +24,8 @@ namespace CgStairFinder.Tests
             (0x461287, "8B 15 8C C8 95 00 A1 90 C8 95 00 89 15 E8 6C BF 00 A3 E4 6C BF 00 83 C4 10 C3"),
             // 複製地圖名稱: mov edi,0x95C870
             (0x4FF485, "83 F9 18 77 1F 8D 7C 24 2C 83 C9 FF F2 AE F7 D1 2B F9 8B D1 8B F7 BF 70 C8 95 00 C1 E9 02 F3 A5"),
+            // 建構物件表: push 0x4394D0 / push 0x439480 / push 3E8 / push 13C / push 0x5991F8 / call
+            (0x439430, "68 D0 94 43 00 68 80 94 43 00 68 E8 03 00 00 68 3C 01 00 00 68 F8 91 59 00 E8 52 87 0F 00"),
         };
 
         static byte[] Parse(string hex) => hex.Split(' ').Select(h => Convert.ToByte(h, 16)).ToArray();
@@ -49,7 +51,31 @@ namespace CgStairFinder.Tests
             Assert.AreEqual(0x95C88CL, layout.EastAddress);
             Assert.AreEqual(0x95C890L, layout.SouthAddress);
             Assert.AreEqual(0x95C870L, layout.MapNameAddress);
+            Assert.AreEqual(0x5991F8L, layout.ObjectTableAddress);
             Assert.IsTrue(layout.HasMapFileAddresses);
+        }
+
+        [TestMethod]
+        public void FromImage_物件表位址改變_取出新的位址()
+        {
+            var code = bluecgCode.ToArray();
+            code[4].Bytes = code[4].Bytes.Replace("68 F8 91 59 00", "68 00 00 5A 00");
+
+            var layout = CgMemoryLayout.FromImage(BuildImage(IMAGE_SIZE, code));
+
+            Assert.AreEqual(0x5A0000L, layout.ObjectTableAddress);
+        }
+
+        [TestMethod]
+        public void FromImage_物件表每筆大小改變_不採用特徵碼()
+        {
+            // 改版後結構大小不同時, 欄位偏移可能也變了, 不能拿新位址配舊的偏移讀取
+            var code = bluecgCode.ToArray();
+            code[4].Bytes = code[4].Bytes.Replace("68 F8 91 59 00", "68 00 00 5A 00").Replace("68 3C 01 00 00", "68 40 01 00 00");
+
+            var layout = CgMemoryLayout.FromImage(BuildImage(IMAGE_SIZE, code));
+
+            Assert.AreEqual(0x5991F8L, layout.ObjectTableAddress); // 預設值
         }
 
         [TestMethod]

@@ -27,6 +27,21 @@ namespace CgStairFinder
         }
 
         /// <summary>
+        /// 地圖物件種類的顯示文字 (小地圖圖例)
+        /// </summary>
+        public static string GetObjectTypeText(MapObjectType type)
+        {
+            switch (type)
+            {
+                case MapObjectType.Npc: return "NPC";
+                case MapObjectType.Player: return "玩家";
+                case MapObjectType.Pet: return "寵物";
+                case MapObjectType.Item: return "道具";
+                default: return "其他";
+            }
+        }
+
+        /// <summary>
         /// 路徑太長時只保留最後幾個字, 前面以 ... 表示
         /// </summary>
         public static string ShortenPath(string path)

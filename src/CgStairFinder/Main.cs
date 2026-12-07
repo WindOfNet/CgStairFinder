@@ -29,6 +29,12 @@ namespace CgStairFinder
             SetDetectButtonState(false);
             SetTopMost(false);
             miniMap.TopMostToggleRequested += (s, e) => PinButton_Click(s, e);
+            // 點小地圖圖例切換物件種類的顯示, 立即存檔
+            miniMap.HiddenObjectTypesChanged += (s, e) =>
+            {
+                settings.SetHiddenMapObjectTypes(miniMap.HiddenObjectTypes);
+                settingsStore.TrySave(settings);
+            };
             ApplyTheme();
         }
 
@@ -145,6 +151,7 @@ namespace CgStairFinder
             public string RelativePath { get; set; }
             public string MapName { get; set; } = string.Empty; // e.g. 法蘭城
             public Point? Player { get; set; }                  // 玩家座標 (東, 南), 沒有選擇視窗時為 null
+            public IList<MapObject> Objects { get; set; }       // 附近的 NPC / 玩家 / 道具等, 沒有選擇視窗時為 null
         }
 
         /// <summary>
@@ -174,6 +181,7 @@ namespace CgStairFinder
             InitMiniMap();
             checkBox1.Checked = settings.MiniMapVisible; // 預設開啟
             SetTopMost(settings.TopMost);
+            miniMap.HiddenObjectTypes = settings.GetHiddenMapObjectTypes();
             RestoreWindowBounds();
         }
 
@@ -361,11 +369,11 @@ namespace CgStairFinder
             ResumeLayout();
         }
 
-        private void UpdateMiniMap(FileInfo mapFile, CgMapData data, IList<CgStair> cgStairs, Point? player)
+        private void UpdateMiniMap(FileInfo mapFile, CgMapData data, IList<CgStair> cgStairs, Point? player, IList<MapObject> objects)
         {
             if (miniMapShown)
             {
-                miniMap.UpdateMap(mapFile, data, cgStairs, player);
+                miniMap.UpdateMap(mapFile, data, cgStairs, player, objects);
             }
         }
 
@@ -447,7 +455,7 @@ namespace CgStairFinder
                 statusCard.ShowDetecting(
                     string.IsNullOrEmpty(state.MapName) ? state.MapFile.Name : state.MapName,
                     DisplayText.GetStatusDetail(state.Player, state.RelativePath));
-                UpdateMiniMap(state.MapFile, data, cgStairs, state.Player); // 小地圖自己會標出傳送點
+                UpdateMiniMap(state.MapFile, data, cgStairs, state.Player, state.Objects); // 小地圖自己會標出傳送點
                 ShowStairs(state.RelativePath, cgStairs, teleports, state.Player);
 
                 // 紀錄: 樓梯在前, 傳送點在後
@@ -467,7 +475,7 @@ namespace CgStairFinder
         }
 
         /// <summary>
-        /// 有選擇視窗: 從遊戲記憶體讀取地圖名稱、地圖檔路徑、玩家座標
+        /// 有選擇視窗: 從遊戲記憶體讀取地圖名稱、地圖檔路徑、玩家座標、附近的地圖物件
         /// </summary>
         private DetectState ReadGameState(Process process)
         {
@@ -509,7 +517,9 @@ namespace CgStairFinder
                     RelativePath = path,
                     MapName = GameText.Decode(nameBytes), // 遊戲字串固定為 Big5
                     // 座標為 float, 除以 64 才是格子座標
-                    Player = east.HasValue && south.HasValue ? new Point((int)(east.Value / 64), (int)(south.Value / 64)) : (Point?)null
+                    Player = east.HasValue && south.HasValue ? new Point((int)(east.Value / 64), (int)(south.Value / 64)) : (Point?)null,
+                    // 只畫在小地圖上, 小地圖關閉時不用讀
+                    Objects = miniMapShown ? MapObjectReader.Read(hProcess, memoryLayout) : null
                 };
             }
             finally

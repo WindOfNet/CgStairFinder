@@ -13,6 +13,8 @@ namespace CgStairFinder
     /// <summary>
     /// 簡易小地圖 (仿遊戲內 45 度菱形視角), 畫在深色圓角卡片中
     /// 卡片底色=未探索 淺色=已探索 灰藍=牆壁 紅色=上樓 綠色=下樓 洋紅=傳送 藍點=人物 (顏色見 Theme)
+    /// 有選擇遊戲視窗時, 另外畫出附近的地圖物件 (NPC / 玩家 / 寵物 / 道具): 依種類上色的圓點 + 名稱小字;
+    /// 點圖例中的物件種類可切換是否顯示 (樓梯 / 傳送點 / 人物一律顯示)
     /// 滑鼠滾輪以游標為中心縮放, 放大後可用左鍵拖曳平移, 卡片上方的「重設縮放」按鈕回到 100%
     /// 換地圖時維持目前的縮放倍率 (不自動重設)
     /// 嵌在主視窗右側 (字型沿用主視窗); 卡片外的底色 (BackColor) 由主視窗依淺色 / 深色模式設定
@@ -40,6 +42,16 @@ namespace CgStairFinder
         IList<CgStair> stairs = new List<CgStair>();
         IList<Point> teleports = new List<Point>();
         Point? player;
+        IList<MapObject> mapObjects = new List<MapObject>();
+        bool objectsAvailable; // 有讀取地圖物件 (有選擇遊戲視窗), 才顯示物件種類的圖例
+        Font objectFont; // 物件名稱的小字, 依控制項字型縮小
+
+        // 圖例中可切換的物件種類: 隱藏的種類不畫圓點與名稱
+        static readonly MapObjectType[] ToggleableObjectTypes = { MapObjectType.Npc, MapObjectType.Player, MapObjectType.Pet, MapObjectType.Item };
+        readonly HashSet<MapObjectType> hiddenObjectTypes = new HashSet<MapObjectType>();
+        readonly List<LegendItem> legendHitItems = new List<LegendItem>(); // 上次繪製時可點的圖例項目與範圍
+        MapObjectType? legendHover;
+        MapObjectType? legendPressed;
 
         // 縮放: 畫面座標 = 完整顯示整張地圖時的座標 * zoom + pan
         float zoom = 1f;
@@ -53,6 +65,36 @@ namespace CgStairFinder
 
         /// <summary>右鍵選單按下「最上層顯示」, 由主視窗切換 (與標題列旁的圖釘按鈕同一個設定)</summary>
         public event EventHandler TopMostToggleRequested;
+
+        /// <summary>點圖例切換物件種類的顯示後觸發, 由主視窗存檔</summary>
+        public event EventHandler HiddenObjectTypesChanged;
+
+        /// <summary>
+        /// 不顯示的地圖物件種類 (設定檔還原時由主視窗設定)
+        /// </summary>
+        public IEnumerable<MapObjectType> HiddenObjectTypes
+        {
+            get => hiddenObjectTypes.OrderBy(t => t).ToList();
+            set
+            {
+                hiddenObjectTypes.Clear();
+                hiddenObjectTypes.UnionWith(value ?? Enumerable.Empty<MapObjectType>());
+                Invalidate();
+            }
+        }
+
+        /// <summary>
+        /// 切換物件種類的顯示 (點圖例)
+        /// </summary>
+        internal void ToggleObjectType(MapObjectType type)
+        {
+            if (!hiddenObjectTypes.Remove(type))
+            {
+                hiddenObjectTypes.Add(type);
+            }
+            Invalidate();
+            HiddenObjectTypesChanged?.Invoke(this, EventArgs.Empty);
+        }
 
         public MiniMapControl()
         {
@@ -78,7 +120,7 @@ namespace CgStairFinder
         /// <summary>
         /// 更新小地圖; 地圖資料由呼叫端讀好傳入 (同一份資料也用來找樓梯, 每次只讀一次檔)
         /// </summary>
-        public void UpdateMap(FileInfo mapFile, CgMapData data, IList<CgStair> cgStairs, Point? playerPosition)
+        public void UpdateMap(FileInfo mapFile, CgMapData data, IList<CgStair> cgStairs, Point? playerPosition, IList<MapObject> objects = null)
         {
             // 地圖點陣圖每格只有 1 像素, 每次重建的成本很低, 不另外判斷檔案是否變動
             mapBitmap?.Dispose();
@@ -94,6 +136,8 @@ namespace CgStairFinder
 
             stairs = cgStairs ?? new List<CgStair>();
             player = playerPosition;
+            mapObjects = objects ?? new List<MapObject>();
+            objectsAvailable = objects != null;
             UpdateCursor();
             Invalidate();
         }
@@ -108,6 +152,10 @@ namespace CgStairFinder
             stairs = new List<CgStair>();
             teleports = new List<Point>();
             player = null;
+            mapObjects = new List<MapObject>();
+            objectsAvailable = false;
+            legendHitItems.Clear();
+            legendHover = legendPressed = null;
             dragStart = null;
             resetButtonHover = resetButtonPressed = false;
             UpdateCursor();
@@ -129,12 +177,12 @@ namespace CgStairFinder
         }
 
         /// <summary>
-        /// 游標: 「重設縮放」按鈕上為手形, 放大後可拖曳時為移動, 其他為預設
+        /// 游標: 「重設縮放」按鈕與可點的圖例上為手形, 放大後可拖曳時為移動, 其他為預設
         /// </summary>
         void UpdateCursor()
         {
             var location = PointToClient(MousePosition);
-            Cursor = IsOverResetButton(location) ? Cursors.Hand
+            Cursor = IsOverResetButton(location) || HitLegend(location).HasValue ? Cursors.Hand
                    : mapBitmap != null && zoom > 1f ? Cursors.SizeAll
                    : Cursors.Default;
         }
@@ -155,6 +203,20 @@ namespace CgStairFinder
         }
 
         bool IsOverResetButton(Point location) => mapBitmap != null && ResetButtonBounds.Contains(location);
+
+        /// <summary>
+        /// 位置上的圖例物件種類 (可點切換顯示), 沒有時回傳 null
+        /// </summary>
+        internal MapObjectType? HitLegend(Point location)
+        {
+            if (mapBitmap == null)
+            {
+                return null;
+            }
+            return legendHitItems.FirstOrDefault(i => i.Bounds.Contains(location))?.ObjectType;
+        }
+
+        void InvalidateLegend() => Invalidate(new Rectangle(0, CardBounds.Bottom - 80, Width, 80));
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
@@ -208,6 +270,10 @@ namespace CgStairFinder
                 resetButtonPressed = true;
                 Invalidate(ResetButtonBounds);
             }
+            else if (HitLegend(e.Location) is MapObjectType type)
+            {
+                legendPressed = type;
+            }
             else if (mapBitmap != null && zoom > 1f)
             {
                 dragStart = e.Location;
@@ -232,6 +298,12 @@ namespace CgStairFinder
                 resetButtonHover = hover;
                 Invalidate(ResetButtonBounds);
             }
+            var hoverLegend = HitLegend(e.Location);
+            if (hoverLegend != legendHover)
+            {
+                legendHover = hoverLegend;
+                InvalidateLegend();
+            }
             UpdateCursor();
         }
 
@@ -254,11 +326,26 @@ namespace CgStairFinder
                     ResetZoom();
                 }
             }
+
+            if (legendPressed.HasValue)
+            {
+                var type = legendPressed.Value;
+                legendPressed = null;
+                if (HitLegend(e.Location) == type)
+                {
+                    ToggleObjectType(type);
+                }
+            }
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            if (legendHover.HasValue)
+            {
+                legendHover = null;
+                InvalidateLegend();
+            }
             if (resetButtonHover)
             {
                 resetButtonHover = false;
@@ -437,21 +524,26 @@ namespace CgStairFinder
         {
             public readonly Color Color;
             public readonly string Text;
-            public readonly bool Round; // true: 圓點 (人物), false: 菱形 (樓梯 / 傳送)
+            public readonly bool Round; // true: 圓點 (人物 / 物件), false: 菱形 (樓梯 / 傳送)
+            public readonly MapObjectType? ObjectType; // 可點切換顯示的物件種類
+            public Rectangle Bounds; // 繪製後的範圍 (點擊判斷用)
 
-            public LegendItem(Color color, string text, bool round)
+            public LegendItem(Color color, string text, bool round, MapObjectType? objectType = null)
             {
                 Color = color;
                 Text = text;
                 Round = round;
+                ObjectType = objectType;
             }
         }
 
         /// <summary>
-        /// 卡片下方中央的圖例: ◆上樓 ◆下樓 ◆傳送 ●人物 (卡片太窄時不顯示, 避免蓋到方位文字)
+        /// 卡片下方中央的圖例: ◆上樓 ◆下樓 ◆傳送 ●人物;
+        /// 有讀取地圖物件時, 上面再加一列物件種類 (●NPC ●玩家 ●寵物 ●道具), 點一下切換顯示, 隱藏的種類畫成空心灰色
         /// </summary>
         void DrawLegend(Graphics g, Rectangle card)
         {
+            legendHitItems.Clear();
             // .NET 4.6 沒有 ValueTuple, 用小類別表示圖例項目
             var items = new[]
             {
@@ -460,18 +552,45 @@ namespace CgStairFinder
                 new LegendItem(TeleportColor, CgStair.Translate(StairType.Teleport), false),
                 new LegendItem(PlayerColor, "人物", true),
             };
+            var bottom = DrawLegendRow(g, card, items, card.Bottom - 8);
+
+            if (!objectsAvailable || !bottom.HasValue)
+            {
+                return;
+            }
+
+            // 固定列出可切換的種類 (目前沒有該種物件也要列出, 才能切換); 「其他」只在有出現時列出
+            var types = ToggleableObjectTypes.ToList();
+            if (mapObjects.Any(o => o.Type == MapObjectType.Other))
+            {
+                types.Add(MapObjectType.Other);
+            }
+            var objectItems = types
+                .Select(t => new LegendItem(Theme.GetObjectColor(t), DisplayText.GetObjectTypeText(t), true, t))
+                .ToArray();
+            if (DrawLegendRow(g, card, objectItems, bottom.Value - 4).HasValue)
+            {
+                legendHitItems.AddRange(objectItems);
+            }
+        }
+
+        /// <summary>
+        /// 畫一列圖例, 底部對齊 bottom, 回傳這列的頂端; 卡片太窄時不顯示 (避免蓋到方位文字), 回傳 null
+        /// </summary>
+        int? DrawLegendRow(Graphics g, Rectangle card, LegendItem[] items, int bottom)
+        {
             const TextFormatFlags flags = TextFormatFlags.NoPadding;
             const int markerWidth = 12, markerGap = 4, itemGap = 12;
             var widths = items.Select(i => markerWidth + markerGap + TextRenderer.MeasureText(g, i.Text, Font, Size.Empty, flags).Width).ToList();
             var total = widths.Sum() + itemGap * (items.Length - 1);
             if (total + 80 > card.Width) // 左右各留位置給「西」「南」
             {
-                return;
+                return null;
             }
 
             var textHeight = TextRenderer.MeasureText(g, "國", Font, Size.Empty, flags).Height;
             var x = card.X + (card.Width - total) / 2;
-            var y = card.Bottom - textHeight - 8;
+            var y = bottom - textHeight;
             using (var back = new SolidBrush(Theme.MapBackground))
             {
                 g.FillRectangle(back, x - 6, y - 3, total + 12, textHeight + 6);
@@ -482,7 +601,23 @@ namespace CgStairFinder
             for (var i = 0; i < items.Length; i++)
             {
                 var center = new PointF(x + markerWidth / 2f, y + textHeight / 2f);
-                if (items[i].Round)
+                var objectType = items[i].ObjectType;
+                var hidden = objectType.HasValue && hiddenObjectTypes.Contains(objectType.Value);
+                items[i].Bounds = new Rectangle(x - 3, y - 2, widths[i] + 6, textHeight + 4);
+                if (objectType.HasValue && objectType == legendHover)
+                {
+                    Theme.FillRounded(g, items[i].Bounds, 4, Theme.Blend(Theme.MapBackground, Theme.MapText, 0.15f), Theme.MapBorder);
+                }
+
+                if (hidden)
+                {
+                    // 隱藏: 空心灰色圓圈 + 淡色文字
+                    using (var pen = new Pen(Theme.MapSubtleText, 1.2f))
+                    {
+                        g.DrawEllipse(pen, center.X - 3.5f, center.Y - 3.5f, 7, 7);
+                    }
+                }
+                else if (items[i].Round)
                 {
                     using (var brush = new SolidBrush(items[i].Color))
                     {
@@ -493,10 +628,11 @@ namespace CgStairFinder
                 {
                     DrawDiamond(g, center, 6, items[i].Color);
                 }
-                TextRenderer.DrawText(g, items[i].Text, Font, new Point(x + markerWidth + markerGap, y), Theme.MapText, flags);
+                TextRenderer.DrawText(g, items[i].Text, Font, new Point(x + markerWidth + markerGap, y), hidden ? Theme.MapSubtleText : Theme.MapText, flags);
                 x += widths[i] + itemGap;
             }
             g.SmoothingMode = smoothing;
+            return y - 3;
         }
 
         void DrawMap(Graphics g)
@@ -537,10 +673,14 @@ namespace CgStairFinder
                     DrawDiamond(g, CellCenter(transform, stair.East, stair.South), size, color);
                 }
 
+                var objectLabels = DrawObjects(g, transform, cellHalfWidth);
+                var playerBounds = RectangleF.Empty;
+
                 if (player.HasValue)
                 {
                     var p = CellCenter(transform, player.Value.X, player.Value.Y);
                     var r = Math.Max(cellHalfWidth * 0.8f, 3.5f);
+                    playerBounds = new RectangleF(p.X - r - 1, p.Y - r - 1, r * 2 + 2, r * 2 + 2);
                     using (var brush = new SolidBrush(PlayerColor))
                     {
                         g.FillEllipse(brush, p.X - r, p.Y - r, r * 2, r * 2);
@@ -550,7 +690,103 @@ namespace CgStairFinder
                         g.DrawEllipse(outline, p.X - r, p.Y - r, r * 2, r * 2);
                     }
                 }
+
+                // 名稱最後畫, 不會被其他標記蓋住; 但要避開自己的位置
+                DrawObjectLabels(g, objectLabels, playerBounds);
             }
+        }
+
+        sealed class ObjectLabel
+        {
+            public MapObject Object;
+            public PointF Center;
+            public float Radius;
+        }
+
+        /// <summary>
+        /// 地圖物件: 依種類上色的圓點, 回傳之後要畫名稱的物件 (只有在地圖範圍內且有名稱的)
+        /// </summary>
+        List<ObjectLabel> DrawObjects(Graphics g, Matrix transform, float cellHalfWidth)
+        {
+            var labels = new List<ObjectLabel>();
+            var r = Math.Max(cellHalfWidth * 0.6f, 3f);
+            using (var outline = new Pen(MarkerOutline))
+            {
+                foreach (var o in mapObjects)
+                {
+                    if (hiddenObjectTypes.Contains(o.Type) || o.East < 0 || o.East >= mapWidth || o.South < 0 || o.South >= mapHeight)
+                    {
+                        continue;
+                    }
+
+                    var p = CellCenter(transform, o.East, o.South);
+                    using (var brush = new SolidBrush(Theme.GetObjectColor(o.Type)))
+                    {
+                        g.FillEllipse(brush, p.X - r, p.Y - r, r * 2, r * 2);
+                    }
+                    g.DrawEllipse(outline, p.X - r, p.Y - r, r * 2, r * 2);
+
+                    if (!string.IsNullOrEmpty(o.Name))
+                    {
+                        labels.Add(new ObjectLabel { Object = o, Center = p, Radius = r });
+                    }
+                }
+            }
+            return labels;
+        }
+
+        /// <summary>
+        /// 物件名稱: 小字畫在圓點上方, 加半透明底色.
+        /// 城鎮裡物件很多, 名稱互相重疊時只畫優先的 (道具 / 寶箱 > NPC > 玩家 > 寵物), 放大後空間變大就會顯示更多
+        /// reserved 為不能蓋住的範圍 (自己的位置)
+        /// </summary>
+        void DrawObjectLabels(Graphics g, List<ObjectLabel> labels, RectangleF reserved)
+        {
+            const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping;
+            var font = ObjectFont;
+            var placed = new List<RectangleF>();
+            if (!reserved.IsEmpty)
+            {
+                placed.Add(reserved);
+            }
+            using (var back = new SolidBrush(Color.FromArgb(200, Theme.MapBackground)))
+            {
+                foreach (var label in labels.OrderBy(l => GetLabelPriority(l.Object.Type)))
+                {
+                    var size = TextRenderer.MeasureText(g, label.Object.Name, font, Size.Empty, flags);
+                    var bounds = new RectangleF(label.Center.X - size.Width / 2f - 2, label.Center.Y - label.Radius - size.Height - 3, size.Width + 4, size.Height + 2);
+                    if (placed.Any(b => b.IntersectsWith(bounds)))
+                    {
+                        continue;
+                    }
+
+                    placed.Add(bounds);
+                    g.FillRectangle(back, bounds);
+                    TextRenderer.DrawText(g, label.Object.Name, font, new Point((int)Math.Round(bounds.X + 2), (int)Math.Round(bounds.Y + 1)),
+                        Theme.Blend(Theme.GetObjectColor(label.Object.Type), Color.White, 0.3f), flags);
+                }
+            }
+        }
+
+        static int GetLabelPriority(MapObjectType type)
+        {
+            switch (type)
+            {
+                case MapObjectType.Item: return 0;
+                case MapObjectType.Npc: return 1;
+                case MapObjectType.Player: return 2;
+                case MapObjectType.Pet: return 3;
+                default: return 4;
+            }
+        }
+
+        Font ObjectFont => objectFont ?? (objectFont = new Font(Font.FontFamily, Math.Max(Font.Size * 0.85f, 6f), Font.Style, Font.Unit));
+
+        protected override void OnFontChanged(EventArgs e)
+        {
+            base.OnFontChanged(e);
+            objectFont?.Dispose();
+            objectFont = null;
         }
 
         static PointF CellCenter(Matrix transform, int east, int south)
@@ -592,6 +828,7 @@ namespace CgStairFinder
             if (disposing)
             {
                 mapBitmap?.Dispose();
+                objectFont?.Dispose();
                 ContextMenuStrip?.Dispose();
             }
             base.Dispose(disposing);
