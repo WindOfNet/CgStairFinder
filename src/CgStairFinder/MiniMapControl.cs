@@ -659,10 +659,18 @@ namespace CgStairFinder
                 var size = Math.Max(cellHalfWidth, 4f);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
 
+                // 物件圓點先畫, 樓梯 / 傳送點畫在上面, 不會被 NPC 等物件蓋住
+                var objectLabels = DrawObjects(g, transform, cellHalfWidth);
+
+                // 名稱不能蓋住的範圍: 樓梯 / 傳送點 / 自己的位置
+                var reserved = new List<RectangleF>();
+
                 // 傳送點在點陣圖上只有 1 格, 縮小後幾乎看不到, 另外畫醒目標記
                 foreach (var t in teleports)
                 {
-                    DrawDiamond(g, CellCenter(transform, t.X, t.Y), size, TeleportColor);
+                    var c = CellCenter(transform, t.X, t.Y);
+                    DrawDiamond(g, c, size, TeleportColor);
+                    reserved.Add(GetDiamondBounds(c, size));
                 }
 
                 foreach (var stair in stairs)
@@ -670,17 +678,16 @@ namespace CgStairFinder
                     var color = stair.Type == StairType.Up ? UpColor
                               : stair.Type == StairType.Down ? DownColor
                               : TeleportColor;
-                    DrawDiamond(g, CellCenter(transform, stair.East, stair.South), size, color);
+                    var c = CellCenter(transform, stair.East, stair.South);
+                    DrawDiamond(g, c, size, color);
+                    reserved.Add(GetDiamondBounds(c, size));
                 }
-
-                var objectLabels = DrawObjects(g, transform, cellHalfWidth);
-                var playerBounds = RectangleF.Empty;
 
                 if (player.HasValue)
                 {
                     var p = CellCenter(transform, player.Value.X, player.Value.Y);
                     var r = Math.Max(cellHalfWidth * 0.8f, 3.5f);
-                    playerBounds = new RectangleF(p.X - r - 1, p.Y - r - 1, r * 2 + 2, r * 2 + 2);
+                    reserved.Add(new RectangleF(p.X - r - 1, p.Y - r - 1, r * 2 + 2, r * 2 + 2));
                     using (var brush = new SolidBrush(PlayerColor))
                     {
                         g.FillEllipse(brush, p.X - r, p.Y - r, r * 2, r * 2);
@@ -691,8 +698,8 @@ namespace CgStairFinder
                     }
                 }
 
-                // 名稱最後畫, 不會被其他標記蓋住; 但要避開自己的位置
-                DrawObjectLabels(g, objectLabels, playerBounds);
+                // 名稱最後畫, 不會被其他標記蓋住; 但要避開樓梯 / 傳送點 / 自己的位置
+                DrawObjectLabels(g, objectLabels, reserved);
             }
         }
 
@@ -738,24 +745,31 @@ namespace CgStairFinder
         /// <summary>
         /// 物件名稱: 小字畫在圓點上方, 加半透明底色.
         /// 城鎮裡物件很多, 名稱互相重疊時只畫優先的 (道具 / 寶箱 > NPC > 玩家 > 寵物), 放大後空間變大就會顯示更多
-        /// reserved 為不能蓋住的範圍 (自己的位置)
+        /// reserved 為不能蓋住的範圍 (樓梯 / 傳送點 / 自己的位置). 上方放不下時改放圓點下方, 都放不下就略過
         /// </summary>
-        void DrawObjectLabels(Graphics g, List<ObjectLabel> labels, RectangleF reserved)
+        void DrawObjectLabels(Graphics g, List<ObjectLabel> labels, List<RectangleF> reserved)
         {
             const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping;
             var font = ObjectFont;
-            var placed = new List<RectangleF>();
-            if (!reserved.IsEmpty)
-            {
-                placed.Add(reserved);
-            }
+            var placed = new List<RectangleF>(reserved);
             using (var back = new SolidBrush(Color.FromArgb(200, Theme.MapBackground)))
             {
                 foreach (var label in labels.OrderBy(l => GetLabelPriority(l.Object.Type)))
                 {
                     var size = TextRenderer.MeasureText(g, label.Object.Name, font, Size.Empty, flags);
-                    var bounds = new RectangleF(label.Center.X - size.Width / 2f - 2, label.Center.Y - label.Radius - size.Height - 3, size.Width + 4, size.Height + 2);
-                    if (placed.Any(b => b.IntersectsWith(bounds)))
+                    var x = label.Center.X - size.Width / 2f - 2;
+                    var above = new RectangleF(x, label.Center.Y - label.Radius - size.Height - 3, size.Width + 4, size.Height + 2);
+                    var below = new RectangleF(x, label.Center.Y + label.Radius + 1, size.Width + 4, size.Height + 2);
+                    RectangleF bounds;
+                    if (!placed.Any(b => b.IntersectsWith(above)))
+                    {
+                        bounds = above;
+                    }
+                    else if (!placed.Any(b => b.IntersectsWith(below)))
+                    {
+                        bounds = below;
+                    }
+                    else
                     {
                         continue;
                     }
@@ -794,6 +808,13 @@ namespace CgStairFinder
             var pts = new[] { new PointF(east + 0.5f, south + 0.5f) };
             transform.TransformPoints(pts);
             return pts[0];
+        }
+
+        /// <summary>DrawDiamond 畫出的範圍 (含外框)</summary>
+        static RectangleF GetDiamondBounds(PointF center, float halfWidth)
+        {
+            var halfHeight = halfWidth / 2 + 1;
+            return new RectangleF(center.X - halfWidth - 1, center.Y - halfHeight - 1, halfWidth * 2 + 2, halfHeight * 2 + 2);
         }
 
         static void DrawDiamond(Graphics g, PointF center, float halfWidth, Color color)

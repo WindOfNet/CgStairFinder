@@ -53,7 +53,7 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 - [StairFinder.cs](src/CgStairFinder/StairFinder.cs)（`CgMapStairFinder.GetStairs`）從 `CgMapData` 找出樓梯；`GetTeleports` 找出傳送點（每一格各一筆，判斷規則同小地圖的 `GetCellType`）。傳送點以 `StairType.Teleport` 表示，清單與紀錄都排在樓梯後面
 - [MiniMapControl.cs](src/CgStairFinder/MiniMapControl.cs) 繪製 45 度菱形視角的小地圖。每格畫成點陣圖的 1 像素，再用轉換矩陣轉成菱形。支援滑鼠滾輪以游標為中心縮放（1 ~ 16 倍）、放大後左鍵拖曳平移，卡片上方的「重設縮放」按鈕（右鍵選單也有）回到 100%；換地圖或停止偵測時維持目前的縮放倍率，不自動重設（換地圖時只把平移量限制在新地圖範圍內）
   - 小地圖是嵌在主視窗右側的控制項（在 `Main.InitMiniMap` 用程式碼加入，不在 Designer 裡）。左側控制項區塊 `Dock = Left` 固定寬度，小地圖 `Dock = Fill`；「小地圖」勾選框預設勾選，取消時隱藏小地圖並把視窗縮回窄版（`Main.SetMiniMapVisible`）
-  - 地圖物件畫成依種類上色的圓點（`Theme.GetObjectColor`）加名稱小字；名稱重疊時依優先順序（道具 > NPC > 玩家 > 寵物）略過，也不會蓋住自己的位置（`MiniMapControl.DrawObjectLabels`）
+  - 地圖物件畫成依種類上色的圓點（`Theme.GetObjectColor`）加名稱小字；名稱預設在圓點上方，放不下時改放下方，都放不下就依優先順序（道具 > NPC > 玩家 > 寵物）略過；名稱不會蓋住樓梯、傳送點與自己的位置（`MiniMapControl.DrawObjectLabels`）。樓梯 / 傳送點畫在物件圓點之上
   - 點圖例中的物件種類（NPC / 玩家 / 寵物 / 道具）切換顯示（`MiniMapControl.ToggleObjectType`，圖例的點擊範圍在繪製時記錄）；樓梯、傳送點、自己一律顯示。只有讀取了物件（有選擇遊戲視窗）時才列出這列圖例。隱藏的種類記在設定檔的 `hiddenMapObjects`（存列舉名稱），切換時立即存檔
   - 右鍵選單的「最上層顯示」作用在整個主視窗：小地圖只發出 `TopMostToggleRequested` 事件，由主視窗切換
 
