@@ -71,6 +71,10 @@ C# WinForms，目標框架 **.NET Framework 4.6**（舊式非 SDK 風格的 cspr
 - 檔頭之後依序是三層 `width*height` 的 `ushort` 陣列：**地面層、物件層、旗標層**，索引為 `east + south * width`
 - 旗標層值 `49155` (0xC003) 代表迷宮樓梯；樓梯是上樓還是下樓，要看同一格物件層的圖片編號 (gnum)，對照 `CgMapStairFinder.GetStType` 的查表
 - 旗標高位元組 `0xC0` 為可通行、`0xC1` 為不可通行；低位元組 `0x0A` 為場景轉換。小地圖的判斷規則（未探索、地圖外空地、隱藏物件編號範圍等）都寫在 `CgMapData.GetCellType`
+- 城鎮與迷宮的旗標層大多全是 `0xC000`，牆壁、建築、水面要看**圖片本身的通行旗標**：遊戲目錄 `bin\GraphicInfo*.bin`（含 `Puk2` / `Puk3` 資料夾，不含 `ga` / `seasonal`）每筆 40 bytes，+30 為通行旗標（0 = 障礙，其他值可通行），+36 為地圖編號（地圖檔存的就是這個編號）。讀取在 [GraphicPassability.cs](src/CgStairFinder/GraphicPassability.cs)（約 160MB，`Main.GetPassability` 在背景讀取，讀完前和讀不到時用舊規則：有物件就是障礙）
+  - 地面旗標 0（護城河、水池）→ 障礙；物件旗標 0（牆、建築、雕像）→ 障礙；地毯、迷宮地上的碎石等旗標非 0 → 可通行
+  - 佔多格的物件，其他格在地圖檔中標成物件 `2`（旗標 0）
+  - 部分新地圖的圖片在 EX 檔中以「編號 + 200000」登錄，檔頭看不出來，`GraphicPassability.UsesOffset` 依整張地圖的命中率推測用哪一組
 
 ### 需要注意的地方
 

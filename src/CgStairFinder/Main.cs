@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace CgStairFinder
@@ -130,6 +131,10 @@ namespace CgStairFinder
         readonly MapFileLocator mapFileLocator = new MapFileLocator();
         readonly SettingsStore settingsStore = SettingsStore.CreateDefault();
         AppSettings settings = new AppSettings();
+
+        // 圖片的通行旗標 (讀 GraphicInfo 約 160MB, 在背景讀取; 讀完前小地圖用舊的判斷方式)
+        Task<GraphicPassability> passabilityTask;
+        string passabilityCgDir;
         const int MINIMAP_MIN_WIDTH = 160;
         readonly MiniMapControl miniMap = new MiniMapControl { Dock = DockStyle.Fill, Visible = false };
         bool miniMapShown;
@@ -174,6 +179,7 @@ namespace CgStairFinder
 
             toolTip1.SetToolTip(comboBox1, "多開遊戲時請選擇要偵測的視窗\n「不選擇視窗」會讀取最後更新的地圖檔, 多個視窗同時移動時結果會來回切換");
             SetCgDirDisplayText();
+            GetPassability(); // 先在背景開始讀取
             RefreshGameWindowList(); // 第一次: 有遊戲時自動選第一個
             windowListTimer.Tick += (s, args) => RefreshGameWindowList();
             windowListTimer.Start();
@@ -252,6 +258,7 @@ namespace CgStairFinder
                 settings.CgDir = dialog.SelectedPath;
             }
             SetCgDirDisplayText();
+            GetPassability();
 
             if (!settingsStore.TrySave(settings))
             {
@@ -447,7 +454,7 @@ namespace CgStairFinder
             try
             {
                 var state = selectedProcess != null ? ReadGameState(selectedProcess) : GetLatestMapFileState();
-                var data = CgMapData.Load(state.MapFile);
+                var data = CgMapData.Load(state.MapFile, GetPassability());
                 var cgStairs = CgMapStairFinder.GetStairs(data);
                 var teleports = CgMapStairFinder.GetTeleports(data);
 
@@ -472,6 +479,26 @@ namespace CgStairFinder
                 Stop();
                 MessageBox.Show(this, $"發生錯誤, 自動偵測已停止\n\n{ex.Message}", "訊息", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+        }
+
+        /// <summary>
+        /// 目前遊戲目錄的圖片通行旗標; 還在背景讀取或讀不到時回傳 null.
+        /// 第一次呼叫 (或遊戲目錄改變) 時開始讀取; 小地圖每次偵測都會重建, 讀完後的下一次偵測就會套用
+        /// </summary>
+        private GraphicPassability GetPassability()
+        {
+            var cgDir = settings.CgDir;
+            if (string.IsNullOrEmpty(cgDir))
+            {
+                return null;
+            }
+
+            if (passabilityTask == null || !string.Equals(passabilityCgDir, cgDir, StringComparison.OrdinalIgnoreCase))
+            {
+                passabilityCgDir = cgDir;
+                passabilityTask = Task.Run(() => GraphicPassability.TryLoad(cgDir));
+            }
+            return passabilityTask.Status == TaskStatus.RanToCompletion ? passabilityTask.Result : null;
         }
 
         /// <summary>

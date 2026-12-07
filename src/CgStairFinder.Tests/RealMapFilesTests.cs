@@ -122,6 +122,40 @@ namespace CgStairFinder.Tests
         }
 
         [TestMethod]
+        public void 圖片通行旗標_可以讀取_並套用到所有地圖檔()
+        {
+            var files = GetMapFiles().Where(HasMapHeader).ToList();
+            var cgDir = Environment.GetEnvironmentVariable(CG_DIR_VARIABLE);
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var passability = GraphicPassability.TryLoad(cgDir);
+            watch.Stop();
+            if (passability == null)
+            {
+                Assert.Inconclusive($"{cgDir}\\bin 中沒有 GraphicInfo, 略過");
+            }
+
+            int oldWalls = 0, newWalls = 0;
+            foreach (var file in files)
+            {
+                var before = CgMapData.Load(file);
+                var after = CgMapData.Load(file, passability);
+                for (var s = 0; s < after.Height; s++)
+                {
+                    for (var e = 0; e < after.Width; e++)
+                    {
+                        if (before.GetCellType(e, s) == MapCellType.Wall) oldWalls++;
+                        if (after.GetCellType(e, s) == MapCellType.Wall) newWalls++;
+                    }
+                }
+            }
+
+            TestContext.WriteLine($"GraphicInfo {passability.Count} 筆, 讀取 {watch.ElapsedMilliseconds}ms; " +
+                $"{files.Count} 個地圖檔的障礙物格子: 舊規則 {oldWalls}, 依圖片旗標 {newWalls}");
+            Assert.IsTrue(passability.Count > 1000);
+        }
+
+        [TestMethod]
         public void 最大的地圖檔_小地圖可以繪製()
         {
             var file = GetMapFiles().Where(HasMapHeader).OrderByDescending(f => f.Length).First();

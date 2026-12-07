@@ -40,7 +40,14 @@ namespace CgStairFinder
         public ushort[] Objects { get; private set; }
         public ushort[] Flags { get; private set; }
 
-        public static CgMapData Load(FileInfo file)
+        // 圖片的通行旗標 (null = 沒有讀到 GraphicInfo, 用舊的判斷方式); useOffset 見 GraphicPassability.UsesOffset
+        GraphicPassability passability;
+        bool useOffset;
+
+        /// <summary>
+        /// 讀取地圖檔; passability 為圖片的通行旗標, 沒有時物件一律視為障礙物 (標記物件除外)
+        /// </summary>
+        public static CgMapData Load(FileInfo file, GraphicPassability passability = null)
         {
             using (var stream = file.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             using (var br = new BinaryReader(stream))
@@ -54,14 +61,17 @@ namespace CgStairFinder
                 }
 
                 var count = width * height;
-                return new CgMapData
+                var data = new CgMapData
                 {
                     Width = width,
                     Height = height,
                     Ground = ReadLayer(br, count),
                     Objects = ReadLayer(br, count),
-                    Flags = ReadLayer(br, count)
+                    Flags = ReadLayer(br, count),
+                    passability = passability
                 };
+                data.useOffset = passability != null && passability.UsesOffset(data.Ground, data.Objects);
+                return data;
             }
         }
 
@@ -102,12 +112,31 @@ namespace CgStairFinder
             {
                 return MapCellType.Teleport;
             }
-            // 迷宮裡的牆壁 / 岩石 / 骨頭等都是放在物件層, 旗標仍是可通行, 所以有物件就當作障礙物
-            if (obj != 0 && (obj < OBJECT_HIDDEN_MIN || obj > OBJECT_HIDDEN_MAX))
+            // 城鎮 / 迷宮的旗標層大多全是「可通行」, 牆壁、建築、水面要看圖片本身的通行旗標
+            // 地面: 水面等 (護城河、水池) 不可通行; 查不到的地面當作可通行
+            if (passability?.IsWalkable(ground, useOffset) == false)
+            {
+                return MapCellType.Wall;
+            }
+            if (obj != 0 && IsBlockingObject(obj))
             {
                 return MapCellType.Wall;
             }
             return MapCellType.Walkable;
+        }
+
+        /// <summary>
+        /// 物件是否擋路. 佔多格的物件 (建築等), 其他格在地圖檔中標成物件 2, 它的旗標也是障礙
+        /// </summary>
+        bool IsBlockingObject(ushort obj)
+        {
+            var walkable = passability?.IsWalkable(obj, useOffset);
+            if (walkable.HasValue)
+            {
+                return !walkable.Value;
+            }
+            // 沒有 GraphicInfo 或查不到: 牆壁 / 岩石等都放在物件層, 有物件就當作障礙物 (不顯示的標記物件除外)
+            return obj < OBJECT_HIDDEN_MIN || obj > OBJECT_HIDDEN_MAX;
         }
     }
 }

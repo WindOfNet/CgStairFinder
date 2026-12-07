@@ -91,5 +91,46 @@ namespace CgStairFinder.Tests
 
             Assert.AreEqual(expected, data.GetCellType(1, 1));
         }
+
+        // 實際編號: 17089 牆壁 (0), 17111 地毯 (45), 15000 迷宮碎石 (1), 5001 護城河的水 (0), 1215 地板 (1)
+        static GraphicPassability RealFlags() => GraphicPassabilityTests.Build(
+            (17089, 0), (17111, 45), (15000, 1), (5001, 0), (1215, 1), (2, 0), (200, 1));
+
+        [TestMethod]
+        [DataRow((ushort)0xC000, (ushort)1215, (ushort)0, MapCellType.Walkable, DisplayName = "地板, 沒有物件")]
+        [DataRow((ushort)0xC000, (ushort)1215, (ushort)17089, MapCellType.Wall, DisplayName = "物件旗標 0 (牆壁): 障礙物")]
+        [DataRow((ushort)0xC000, (ushort)1215, (ushort)17111, MapCellType.Walkable, DisplayName = "物件旗標非 0 (地毯): 可通行")]
+        [DataRow((ushort)0xC000, (ushort)1215, (ushort)15000, MapCellType.Walkable, DisplayName = "迷宮地上的碎石: 可通行")]
+        [DataRow((ushort)0xC000, (ushort)1215, (ushort)2, MapCellType.Wall, DisplayName = "物件 2 (佔多格物件的其他格): 障礙物")]
+        [DataRow((ushort)0xC000, (ushort)5001, (ushort)0, MapCellType.Wall, DisplayName = "地面旗標 0 (水面): 障礙物")]
+        [DataRow((ushort)0xC000, (ushort)5001, (ushort)17111, MapCellType.Wall, DisplayName = "水面上的可通行物件: 仍是障礙物")]
+        [DataRow((ushort)0xC000, (ushort)9999, (ushort)0, MapCellType.Walkable, DisplayName = "查不到的地面: 可通行")]
+        [DataRow((ushort)0xC000, (ushort)1215, (ushort)500, MapCellType.Wall, DisplayName = "查不到的物件: 照舊當障礙物")]
+        [DataRow((ushort)0xC000, (ushort)1215, (ushort)250, MapCellType.Walkable, DisplayName = "查不到的標記物件: 照舊可通行")]
+        [DataRow((ushort)0xC100, (ushort)1215, (ushort)17111, MapCellType.Wall, DisplayName = "旗標 0xC1 仍是障礙物")]
+        [DataRow((ushort)0xC00A, (ushort)5001, (ushort)17089, MapCellType.Teleport, DisplayName = "場景轉換優先")]
+        [DataRow((ushort)0x0000, (ushort)5001, (ushort)17089, MapCellType.Unexplored, DisplayName = "未探索優先")]
+        public void GetCellType_有圖片通行旗標_依圖片判斷(ushort flag, ushort ground, ushort obj, MapCellType expected)
+        {
+            var file = new MapFileBuilder(2, 2).SetCell(1, 1, ground: ground, obj: obj, flag: flag).Save(tempDir);
+            var data = CgMapData.Load(file, RealFlags());
+
+            Assert.AreEqual(expected, data.GetCellType(1, 1));
+        }
+
+        [TestMethod]
+        public void GetCellType_地圖的編號大多在加200000的一組_改查那一組()
+        {
+            // 5001 在原本的一組是水 (障礙), 加 200000 後是可通行的地板; 地圖其他格都只在加 200000 的一組查得到
+            var flags = GraphicPassabilityTests.Build((5001, 0), (205001, 1), (223042, 1), (223043, 1));
+            var builder = new MapFileBuilder(3, 1)
+                .SetCell(0, 0, ground: 23042)
+                .SetCell(1, 0, ground: 5001)
+                .SetCell(2, 0, ground: 23043);
+
+            var data = CgMapData.Load(builder.Save(tempDir), flags);
+
+            Assert.AreEqual(MapCellType.Walkable, data.GetCellType(1, 0));
+        }
     }
 }
